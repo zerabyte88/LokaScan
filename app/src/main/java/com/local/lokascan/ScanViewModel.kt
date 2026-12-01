@@ -22,8 +22,11 @@ import kotlinx.coroutines.launch
 
 enum class PageFilter {
     ORIGINAL,
+    COLOR_ENHANCE,
     GRAYSCALE,
     DOCUMENT_CONTRAST,
+    BLACK_AND_WHITE,
+    WARM_PAPER,
 }
 
 data class ScannedPage(
@@ -34,6 +37,7 @@ data class ScannedPage(
 )
 
 data class ScanUiState(
+    val language: AppLanguage = AppLanguage.ID,
     val pages: List<ScannedPage> = emptyList(),
     val selectedPageId: Long? = null,
     val sourcePdfUri: Uri? = null,
@@ -50,20 +54,33 @@ data class ScanUiState(
 
 class ScanViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val _uiState = MutableStateFlow(ScanUiState())
+    private val _uiState = MutableStateFlow(
+        ScanUiState(language = AppPreferences.getLanguage(application)),
+    )
     val uiState: StateFlow<ScanUiState> = _uiState.asStateFlow()
 
     private var ocrJob: Job? = null
     private var nextPageId: Long = 1L
 
+    fun setLanguage(language: AppLanguage) {
+        AppPreferences.setLanguage(getApplication(), language)
+        _uiState.update { it.copy(language = language) }
+    }
+
     fun onScanResult(pdfUri: Uri?, pageUris: List<Uri>, append: Boolean = false) {
         val newPages = pageUris.map { uri ->
             ScannedPage(id = nextPageId++, uri = uri)
         }
+        val lang = _uiState.value.language
 
         if (append) {
             if (newPages.isEmpty()) return
             ocrJob?.cancel()
+            val addedMsg = localized(
+                lang = lang,
+                id = "${newPages.size} halaman ditambahkan",
+                en = if (newPages.size == 1) "1 page added" else "${newPages.size} pages added",
+            )
             _uiState.update { current ->
                 current.copy(
                     pages = current.pages + newPages,
@@ -73,7 +90,7 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
                     ocrText = null,
                     ocrPageLabel = null,
                     isRunningOcr = false,
-                    statusMessage = "${newPages.size} halaman ditambahkan",
+                    statusMessage = addedMsg,
                     errorMessage = null,
                 )
             }
@@ -82,11 +99,16 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
 
         ocrJob?.cancel()
         val message = when {
-            newPages.isNotEmpty() -> "${newPages.size} halaman siap disimpan"
-            pdfUri != null -> "Dokumen siap disimpan"
+            newPages.isNotEmpty() -> localized(
+                lang = lang,
+                id = "${newPages.size} halaman siap disimpan",
+                en = if (newPages.size == 1) "1 page ready to save" else "${newPages.size} pages ready to save",
+            )
+            pdfUri != null -> localized(lang, "Dokumen siap disimpan", "Document ready to save")
             else -> null
         }
         _uiState.value = ScanUiState(
+            language = lang,
             pages = newPages,
             sourcePdfUri = pdfUri,
             hasEdits = false,
@@ -95,9 +117,11 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onScanError(message: String) {
+        val lang = _uiState.value.language
+        val fallback = localized(lang, "Pemindaian gagal", "Scan failed")
         _uiState.update {
             it.copy(
-                errorMessage = message.trim().ifBlank { "Pemindaian gagal" },
+                errorMessage = message.trim().ifBlank { fallback },
             )
         }
     }
@@ -175,7 +199,7 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
             val remaining = current.pages.filterNot { it.id == pageId }
             if (remaining.isEmpty()) {
                 clearedAll = true
-                ScanUiState()
+                ScanUiState(language = current.language)
             } else {
                 current.copy(
                     pages = remaining,
@@ -196,11 +220,18 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
     fun savePdfToDownloads(rawName: String) {
         val snapshot = _uiState.value
         if (snapshot.isSavingPdf) return
+        val lang = snapshot.language
 
         val canCopySourcePdf = !snapshot.hasEdits && snapshot.sourcePdfUri != null
         if (!canCopySourcePdf && snapshot.pages.isEmpty()) {
             _uiState.update {
-                it.copy(errorMessage = "Belum ada dokumen PDF untuk disimpan")
+                it.copy(
+                    errorMessage = localized(
+                        lang,
+                        "Belum ada dokumen PDF untuk disimpan",
+                        "No PDF document to save",
+                    ),
+                )
             }
             return
         }
@@ -228,7 +259,13 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
             var targetUri: Uri? = null
             try {
                 targetUri = resolver.insert(collection, pendingValues)
-                    ?: throw IOException("Gagal membuat entri file di Downloads")
+                    ?: throw IOException(
+                        localized(
+                            lang,
+                            "Gagal membuat entri file di Downloads",
+                            "Failed to create file in Downloads",
+                        ),
+                    )
 
                 resolver.openOutputStream(targetUri)?.use { output ->
                     if (canCopySourcePdf) {
@@ -236,23 +273,40 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
                         resolver.openInputStream(sourceUri)?.use { input ->
                             input.copyTo(output)
                             output.flush()
-                        } ?: throw IOException("File PDF hasil scan tidak dapat dibaca")
+                        } ?: throw IOException(
+                            localized(
+                                lang,
+                                "File PDF hasil scan tidak dapat dibaca",
+                                "Scanned PDF file cannot be read",
+                            ),
+                        )
                     } else {
                         PageImageProcessor.writePdfToStream(app, snapshot.pages, output)
                     }
-                } ?: throw IOException("Gagal membuka file tujuan di Downloads")
+                } ?: throw IOException(
+                    localized(
+                        lang,
+                        "Gagal membuka file tujuan di Downloads",
+                        "Failed to open target file in Downloads",
+                    ),
+                )
 
                 val publishValues = ContentValues().apply {
                     put(MediaStore.Downloads.IS_PENDING, 0)
                 }
                 resolver.update(targetUri, publishValues, null, null)
 
-                _uiState.update {
-                    it.copy(
+                _uiState.update { current ->
+                    val activeLang = current.language
+                    current.copy(
                         savedDownloadUri = targetUri,
                         savedFileName = fileName,
                         isSavingPdf = false,
-                        statusMessage = "Tersimpan di Downloads sebagai $fileName",
+                        statusMessage = localized(
+                            activeLang,
+                            "Tersimpan di Downloads sebagai $fileName",
+                            "Saved to Downloads as $fileName",
+                        ),
                         errorMessage = null,
                     )
                 }
@@ -261,10 +315,17 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
                     runCatching { resolver.delete(uri, null, null) }
                 }
                 if (e is CancellationException) throw e
-                _uiState.update {
-                    it.copy(
+                _uiState.update { current ->
+                    val activeLang = current.language
+                    val detail = e.localizedMessage
+                        ?: localized(activeLang, "terjadi kesalahan", "an error occurred")
+                    current.copy(
                         isSavingPdf = false,
-                        errorMessage = "Gagal menyimpan PDF: ${e.localizedMessage ?: "terjadi kesalahan"}",
+                        errorMessage = localized(
+                            activeLang,
+                            "Gagal menyimpan PDF: $detail",
+                            "Failed to save PDF: $detail",
+                        ),
                     )
                 }
             }
@@ -272,10 +333,17 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun runOcrAllPages() {
-        val pages = _uiState.value.pages
+        val snapshot = _uiState.value
+        val pages = snapshot.pages
         if (pages.isEmpty()) {
             _uiState.update {
-                it.copy(errorMessage = "Tidak ada halaman untuk dipindai teks")
+                it.copy(
+                    errorMessage = localized(
+                        snapshot.language,
+                        "Tidak ada halaman untuk dipindai teks",
+                        "No pages available for text extraction",
+                    ),
+                )
             }
             return
         }
@@ -292,17 +360,28 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
         ocrJob = viewModelScope.launch {
             try {
                 val extracted = OcrEngine.extractAllScannedPages(getApplication(), pages)
-                val label = if (pages.size == 1) "Halaman 1" else "Semua halaman (${pages.size})"
-                if (extracted.isBlank()) {
-                    _uiState.update {
-                        it.copy(
-                            isRunningOcr = false,
-                            statusMessage = "Tidak ada teks terbaca pada dokumen",
+                _uiState.update { current ->
+                    val activeLang = current.language
+                    val label = if (pages.size == 1) {
+                        localized(activeLang, "Halaman 1", "Page 1")
+                    } else {
+                        localized(
+                            activeLang,
+                            "Semua halaman (${pages.size})",
+                            "All pages (${pages.size})",
                         )
                     }
-                } else {
-                    _uiState.update {
-                        it.copy(
+                    if (extracted.isBlank()) {
+                        current.copy(
+                            isRunningOcr = false,
+                            statusMessage = localized(
+                                activeLang,
+                                "Tidak ada teks terbaca pada dokumen",
+                                "No text detected in document",
+                            ),
+                        )
+                    } else {
+                        current.copy(
                             isRunningOcr = false,
                             ocrText = extracted,
                             ocrPageLabel = label,
@@ -312,10 +391,17 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
+                _uiState.update { current ->
+                    val activeLang = current.language
+                    val detail = e.localizedMessage
+                        ?: localized(activeLang, "terjadi kesalahan", "an error occurred")
+                    current.copy(
                         isRunningOcr = false,
-                        errorMessage = "OCR gagal: ${e.localizedMessage ?: "terjadi kesalahan"}",
+                        errorMessage = localized(
+                            activeLang,
+                            "OCR gagal: $detail",
+                            "OCR failed: $detail",
+                        ),
                     )
                 }
             }
@@ -341,29 +427,43 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val extracted = OcrEngine.extractPage(getApplication(), targetPage)
                 val pageNumber = pageIndex + 1
-                if (extracted.isBlank()) {
-                    _uiState.update {
-                        it.copy(
+                _uiState.update { current ->
+                    val activeLang = current.language
+                    if (extracted.isBlank()) {
+                        current.copy(
                             isRunningOcr = false,
-                            statusMessage = "Tidak ada teks terbaca pada halaman $pageNumber",
+                            statusMessage = localized(
+                                activeLang,
+                                "Tidak ada teks terbaca pada halaman $pageNumber",
+                                "No text detected on page $pageNumber",
+                            ),
                         )
-                    }
-                } else {
-                    _uiState.update {
-                        it.copy(
+                    } else {
+                        current.copy(
                             isRunningOcr = false,
                             ocrText = extracted,
-                            ocrPageLabel = "Halaman $pageNumber",
+                            ocrPageLabel = localized(
+                                activeLang,
+                                "Halaman $pageNumber",
+                                "Page $pageNumber",
+                            ),
                         )
                     }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
+                _uiState.update { current ->
+                    val activeLang = current.language
+                    val detail = e.localizedMessage
+                        ?: localized(activeLang, "terjadi kesalahan", "an error occurred")
+                    current.copy(
                         isRunningOcr = false,
-                        errorMessage = "OCR gagal: ${e.localizedMessage ?: "terjadi kesalahan"}",
+                        errorMessage = localized(
+                            activeLang,
+                            "OCR gagal: $detail",
+                            "OCR failed: $detail",
+                        ),
                     )
                 }
             }
@@ -380,7 +480,7 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearSession() {
         ocrJob?.cancel()
-        _uiState.value = ScanUiState()
+        _uiState.update { ScanUiState(language = it.language) }
     }
 
     fun consumeMessages() {
@@ -389,6 +489,9 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun currentTimestamp(): String =
         LocalDateTime.now().format(TIMESTAMP_FORMATTER)
+
+    private fun localized(lang: AppLanguage, id: String, en: String): String =
+        if (lang == AppLanguage.EN) en else id
 
     companion object {
         private val TIMESTAMP_FORMATTER: DateTimeFormatter =

@@ -5,11 +5,14 @@ import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.content.res.Resources
 import android.net.Uri
 import android.os.Bundle
 import android.util.LruCache
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -54,6 +57,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -73,6 +77,7 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RotateRight
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.TextSnippet
 import androidx.compose.material.icons.outlined.Tune
@@ -99,6 +104,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -116,6 +122,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -128,6 +135,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
+import com.local.lokascan.ui.SettingsScreen
 import com.local.lokascan.ui.theme.LokaMonoTabularStyle
 import com.local.lokascan.ui.theme.LokaScanEasing
 import com.local.lokascan.ui.theme.LokaScanTheme
@@ -146,6 +154,14 @@ private const val THUMBNAIL_CACHE_MAX_ITEMS = 24
 private const val SCAN_PAGE_LIMIT = 50
 
 class MainActivity : ComponentActivity() {
+    override fun attachBaseContext(newBase: Context) {
+        val localized = AppPreferences.createLocalizedContext(
+            base = newBase,
+            language = AppPreferences.getLanguage(newBase),
+        )
+        super.attachBaseContext(localized)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -165,10 +181,22 @@ private fun LokaScanApp(
     ),
 ) {
     val uiState by viewModel.uiState.collectAsState()
-    val context = LocalContext.current
+    val localizedContext = remember(uiState.language, activity) {
+        val localizedResources = AppPreferences
+            .createLocalizedContext(activity, uiState.language)
+            .resources
+        object : ContextWrapper(activity) {
+            override fun getResources(): Resources = localizedResources
+        }
+    }
     val snackbarHostState = remember { SnackbarHostState() }
     var showSaveDialog by remember { mutableStateOf(false) }
     var appendNextScan by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = showSettings) {
+        showSettings = false
+    }
 
     val scannerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult(),
@@ -186,10 +214,10 @@ private fun LokaScanApp(
                         append = appendNextScan,
                     )
                 } else {
-                    viewModel.onScanError(context.getString(R.string.error_scan_empty))
+                    viewModel.onScanError(localizedContext.getString(R.string.error_scan_empty))
                 }
             }.onFailure { error ->
-                val fallback = context.getString(R.string.error_scan_empty)
+                val fallback = localizedContext.getString(R.string.error_scan_empty)
                 val detail = error.localizedMessage?.takeIf { it.isNotBlank() }
                 viewModel.onScanError(detail ?: fallback)
             }
@@ -198,10 +226,10 @@ private fun LokaScanApp(
 
     fun launchDocumentScanner(append: Boolean) {
         appendNextScan = append
-        val fallback = context.getString(R.string.error_scanner_unavailable)
+        val fallback = localizedContext.getString(R.string.error_scanner_unavailable)
         runCatching {
             val scannerOptions = GmsDocumentScannerOptions.Builder()
-                .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_BASE)
+                .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_BASE_WITH_FILTER)
                 .setResultFormats(
                     GmsDocumentScannerOptions.RESULT_FORMAT_PDF,
                     GmsDocumentScannerOptions.RESULT_FORMAT_JPEG,
@@ -243,158 +271,185 @@ private fun LokaScanApp(
     val hasScan = uiState.pages.isNotEmpty() || uiState.sourcePdfUri != null
     val isBusy = uiState.isSavingPdf || uiState.isRunningOcr
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
-        contentColor = MaterialTheme.colorScheme.onBackground,
-        contentWindowInsets = WindowInsets.systemBars,
-        topBar = {
-            LokaTopBar(
-                hasScan = hasScan,
-                isBusy = isBusy,
-                onAddPages = { launchDocumentScanner(append = true) },
-                onRescan = { launchDocumentScanner(append = false) },
-                onClearSession = viewModel::clearSession,
-            )
-        },
-        bottomBar = {
-            AnimatedVisibility(
-                visible = hasScan,
-                enter = fadeIn(tween(240, easing = LokaScanEasing)) +
-                    expandVertically(tween(280, easing = LokaScanEasing)),
-                exit = fadeOut(tween(180, easing = LokaScanEasing)) +
-                    shrinkVertically(tween(220, easing = LokaScanEasing)),
-            ) {
-                WorkspaceActionBar(
-                    canSavePdf = (uiState.pages.isNotEmpty() || uiState.sourcePdfUri != null) && !isBusy,
-                    canRunOcr = uiState.pages.isNotEmpty() && !isBusy,
-                    onSavePdf = { showSaveDialog = true },
-                    onReadAllText = viewModel::runOcrAllPages,
+    CompositionLocalProvider(
+        LocalContext provides localizedContext,
+        LocalConfiguration provides localizedContext.resources.configuration,
+    ) {
+        AnimatedContent(
+            targetState = showSettings,
+            transitionSpec = {
+                fadeIn(tween(220, easing = LokaScanEasing)) togetherWith
+                    fadeOut(tween(160, easing = LokaScanEasing))
+            },
+            label = "screen_transition",
+        ) { inSettings ->
+            if (inSettings) {
+                SettingsScreen(
+                    activity = activity,
+                    currentLanguage = uiState.language,
+                    onSelectLanguage = viewModel::setLanguage,
+                    onBack = { showSettings = false },
                 )
-            }
-        },
-        snackbarHost = {
-            SnackbarHost(hostState = snackbarHostState) { data ->
-                LokaSnackbar(message = data.visuals.message)
-            }
-        },
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentAlignment = Alignment.TopCenter,
-        ) {
-            Column(
-                modifier = Modifier
-                    .widthIn(max = 600.dp)
-                    .fillMaxSize(),
-            ) {
-                AnimatedVisibility(
-                    visible = isBusy,
-                    enter = fadeIn(tween(200, easing = LokaScanEasing)) +
-                        expandVertically(tween(240, easing = LokaScanEasing)),
-                    exit = fadeOut(tween(160, easing = LokaScanEasing)) +
-                        shrinkVertically(tween(200, easing = LokaScanEasing)),
-                ) {
-                    BusyProgressStrip(
-                        label = if (uiState.isSavingPdf) {
-                            stringResource(R.string.status_saving_pdf)
-                        } else {
-                            stringResource(R.string.status_running_ocr)
+            } else {
+                Scaffold(
+                    modifier = Modifier.fillMaxSize(),
+                    containerColor = MaterialTheme.colorScheme.background,
+                    contentColor = MaterialTheme.colorScheme.onBackground,
+                    contentWindowInsets = WindowInsets.systemBars,
+                    topBar = {
+                        LokaTopBar(
+                            hasScan = hasScan,
+                            isBusy = isBusy,
+                            onAddPages = { launchDocumentScanner(append = true) },
+                            onRescan = { launchDocumentScanner(append = false) },
+                            onClearSession = viewModel::clearSession,
+                            onOpenSettings = { showSettings = true },
+                        )
+                    },
+                    bottomBar = {
+                        AnimatedVisibility(
+                            visible = hasScan,
+                            enter = fadeIn(tween(240, easing = LokaScanEasing)) +
+                                expandVertically(tween(280, easing = LokaScanEasing)),
+                            exit = fadeOut(tween(180, easing = LokaScanEasing)) +
+                                shrinkVertically(tween(220, easing = LokaScanEasing)),
+                        ) {
+                            WorkspaceActionBar(
+                                canSavePdf = (uiState.pages.isNotEmpty() || uiState.sourcePdfUri != null) && !isBusy,
+                                canRunOcr = uiState.pages.isNotEmpty() && !isBusy,
+                                onSavePdf = { showSaveDialog = true },
+                                onReadAllText = viewModel::runOcrAllPages,
+                            )
+                        }
+                    },
+                    snackbarHost = {
+                        SnackbarHost(hostState = snackbarHostState) { data ->
+                            LokaSnackbar(message = data.visuals.message)
+                        }
+                    },
+                ) { innerPadding ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding),
+                        contentAlignment = Alignment.TopCenter,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .widthIn(max = 600.dp)
+                                .fillMaxSize(),
+                        ) {
+                            AnimatedVisibility(
+                                visible = isBusy,
+                                enter = fadeIn(tween(200, easing = LokaScanEasing)) +
+                                    expandVertically(tween(240, easing = LokaScanEasing)),
+                                exit = fadeOut(tween(160, easing = LokaScanEasing)) +
+                                    shrinkVertically(tween(200, easing = LokaScanEasing)),
+                            ) {
+                                BusyProgressStrip(
+                                    label = if (uiState.isSavingPdf) {
+                                        stringResource(R.string.status_saving_pdf)
+                                    } else {
+                                        stringResource(R.string.status_running_ocr)
+                                    },
+                                )
+                            }
+
+                            AnimatedVisibility(
+                                visible = uiState.errorMessage != null,
+                                enter = fadeIn(tween(200, easing = LokaScanEasing)) +
+                                    expandVertically(tween(240, easing = LokaScanEasing)),
+                                exit = fadeOut(tween(160, easing = LokaScanEasing)) +
+                                    shrinkVertically(tween(200, easing = LokaScanEasing)),
+                            ) {
+                                val errorText = uiState.errorMessage.orEmpty()
+                                ErrorNoticeBanner(
+                                    message = errorText,
+                                    onDismiss = viewModel::consumeMessages,
+                                )
+                            }
+
+                            AnimatedContent(
+                                targetState = hasScan,
+                                transitionSpec = {
+                                    fadeIn(tween(280, easing = LokaScanEasing)) togetherWith
+                                        fadeOut(tween(180, easing = LokaScanEasing))
+                                },
+                                label = "workspace_transition",
+                                modifier = Modifier.weight(1f),
+                            ) { activeWorkspace ->
+                                if (!activeWorkspace) {
+                                    EmptyScanWorkspace(
+                                        onScanClick = { launchDocumentScanner(append = false) },
+                                    )
+                                } else {
+                                    ScannedDocumentWorkspace(
+                                        uiState = uiState,
+                                        isBusy = isBusy,
+                                        onEditPage = viewModel::selectPage,
+                                        onRunPageOcr = viewModel::runOcrSinglePage,
+                                        onOpenSavedPdf = { uri ->
+                                            openPdfExternally(
+                                                activity = activity,
+                                                localizedContext = localizedContext,
+                                                uri = uri,
+                                                onError = viewModel::onScanError,
+                                            )
+                                        },
+                                        onShareSavedPdf = { uri ->
+                                            sharePdfExternally(
+                                                activity = activity,
+                                                localizedContext = localizedContext,
+                                                uri = uri,
+                                                onError = viewModel::onScanError,
+                                            )
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (showSaveDialog) {
+                    SavePdfDialog(
+                        initialFileName = viewModel.defaultPdfFileName(),
+                        onDismiss = { showSaveDialog = false },
+                        onConfirm = { fileName ->
+                            showSaveDialog = false
+                            viewModel.savePdfToDownloads(fileName)
                         },
                     )
                 }
 
-                AnimatedVisibility(
-                    visible = uiState.errorMessage != null,
-                    enter = fadeIn(tween(200, easing = LokaScanEasing)) +
-                        expandVertically(tween(240, easing = LokaScanEasing)),
-                    exit = fadeOut(tween(160, easing = LokaScanEasing)) +
-                        shrinkVertically(tween(200, easing = LokaScanEasing)),
-                ) {
-                    val errorText = uiState.errorMessage.orEmpty()
-                    ErrorNoticeBanner(
-                        message = errorText,
-                        onDismiss = viewModel::consumeMessages,
+                val selectedPageIndex = uiState.pages.indexOfFirst { it.id == uiState.selectedPageId }
+                if (selectedPageIndex >= 0) {
+                    val selectedPage = uiState.pages[selectedPageIndex]
+                    PageEditorBottomSheet(
+                        page = selectedPage,
+                        pageIndex = selectedPageIndex,
+                        totalPages = uiState.pages.size,
+                        isBusy = isBusy,
+                        onSelectFilter = { filter -> viewModel.setPageFilter(selectedPage.id, filter) },
+                        onRotate = { viewModel.rotatePage(selectedPage.id, 90) },
+                        onMoveLeft = { viewModel.movePage(selectedPage.id, -1) },
+                        onMoveRight = { viewModel.movePage(selectedPage.id, 1) },
+                        onDelete = { viewModel.deletePage(selectedPage.id) },
+                        onDismiss = { viewModel.selectPage(null) },
                     )
                 }
 
-                AnimatedContent(
-                    targetState = hasScan,
-                    transitionSpec = {
-                        fadeIn(tween(280, easing = LokaScanEasing)) togetherWith
-                            fadeOut(tween(180, easing = LokaScanEasing))
-                    },
-                    label = "workspace_transition",
-                    modifier = Modifier.weight(1f),
-                ) { activeWorkspace ->
-                    if (!activeWorkspace) {
-                        EmptyScanWorkspace(
-                            onScanClick = { launchDocumentScanner(append = false) },
-                        )
-                    } else {
-                        ScannedDocumentWorkspace(
-                            uiState = uiState,
-                            isBusy = isBusy,
-                            onEditPage = viewModel::selectPage,
-                            onRunPageOcr = viewModel::runOcrSinglePage,
-                            onOpenSavedPdf = { uri ->
-                                openPdfExternally(
-                                    context = context,
-                                    uri = uri,
-                                    onError = viewModel::onScanError,
-                                )
-                            },
-                            onShareSavedPdf = { uri ->
-                                sharePdfExternally(
-                                    context = context,
-                                    uri = uri,
-                                    onError = viewModel::onScanError,
-                                )
-                            },
-                        )
-                    }
+                if (uiState.ocrText != null) {
+                    OcrResultBottomSheet(
+                        pageLabel = uiState.ocrPageLabel ?: stringResource(R.string.ocr_sheet_title),
+                        text = uiState.ocrText.orEmpty(),
+                        language = uiState.language,
+                        onTextChange = viewModel::updateOcrText,
+                        onDismiss = viewModel::dismissOcrSheet,
+                    )
                 }
             }
         }
-    }
-
-    if (showSaveDialog) {
-        SavePdfDialog(
-            initialFileName = viewModel.defaultPdfFileName(),
-            onDismiss = { showSaveDialog = false },
-            onConfirm = { fileName ->
-                showSaveDialog = false
-                viewModel.savePdfToDownloads(fileName)
-            },
-        )
-    }
-
-    val selectedPageIndex = uiState.pages.indexOfFirst { it.id == uiState.selectedPageId }
-    if (selectedPageIndex >= 0) {
-        val selectedPage = uiState.pages[selectedPageIndex]
-        PageEditorBottomSheet(
-            page = selectedPage,
-            pageIndex = selectedPageIndex,
-            totalPages = uiState.pages.size,
-            isBusy = isBusy,
-            onSelectFilter = { filter -> viewModel.setPageFilter(selectedPage.id, filter) },
-            onRotate = { viewModel.rotatePage(selectedPage.id, 90) },
-            onMoveLeft = { viewModel.movePage(selectedPage.id, -1) },
-            onMoveRight = { viewModel.movePage(selectedPage.id, 1) },
-            onDelete = { viewModel.deletePage(selectedPage.id) },
-            onDismiss = { viewModel.selectPage(null) },
-        )
-    }
-
-    if (uiState.ocrText != null) {
-        OcrResultBottomSheet(
-            pageLabel = uiState.ocrPageLabel ?: stringResource(R.string.ocr_sheet_title),
-            text = uiState.ocrText.orEmpty(),
-            onTextChange = viewModel::updateOcrText,
-            onDismiss = viewModel::dismissOcrSheet,
-        )
     }
 }
 
@@ -405,6 +460,7 @@ private fun LokaTopBar(
     onAddPages: () -> Unit,
     onRescan: () -> Unit,
     onClearSession: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     val lokaColors = LokaTheme.colors
 
@@ -419,7 +475,7 @@ private fun LokaTopBar(
             modifier = Modifier
                 .widthIn(max = 600.dp)
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
                 .heightIn(min = 48.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -433,11 +489,11 @@ private fun LokaTopBar(
                 modifier = Modifier.weight(1f),
             )
 
-            if (hasScan) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(0.dp),
-                ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(0.dp),
+            ) {
+                if (hasScan) {
                     IconButton(
                         onClick = onAddPages,
                         enabled = !isBusy,
@@ -474,6 +530,17 @@ private fun LokaTopBar(
                             modifier = Modifier.size(24.dp),
                         )
                     }
+                }
+                IconButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Settings,
+                        contentDescription = stringResource(R.string.settings_title),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(24.dp),
+                    )
                 }
             }
         }
@@ -925,11 +992,7 @@ private fun PageSheetCard(
         }
     }
 
-    val filterBadge = when (page.filter) {
-        PageFilter.ORIGINAL -> null
-        PageFilter.GRAYSCALE -> stringResource(R.string.filter_grayscale)
-        PageFilter.DOCUMENT_CONTRAST -> stringResource(R.string.filter_document)
-    }
+    val filterBadge = if (page.filter == PageFilter.ORIGINAL) null else filterLabel(page.filter)
 
     // Outer radius 16dp - 8dp padding = 8dp inner thumbnail radius
     Surface(
@@ -1100,14 +1163,12 @@ private fun PageEditorBottomSheet(
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = false)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1148,10 +1209,14 @@ private fun PageEditorBottomSheet(
                     }
                 }
 
+                Spacer(modifier = Modifier.height(12.dp))
+
                 HorizontalDivider(
                     thickness = 1.dp,
                     color = lokaColors.hairline,
                 )
+
+                Spacer(modifier = Modifier.height(16.dp))
 
                 // Live A4 preview card
                 Box(
@@ -1190,7 +1255,9 @@ private fun PageEditorBottomSheet(
                     }
                 }
 
-                // Filter segmented control (outer 12dp - 4dp padding = 8dp inner radius)
+                Spacer(modifier = Modifier.height(20.dp))
+
+                // Filter option strip (horizontally scrollable for 6 filters and 2.0x text scale)
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1201,43 +1268,25 @@ private fun PageEditorBottomSheet(
                         color = lokaColors.muted,
                     )
 
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = lokaColors.raised,
-                        border = BorderStroke(1.dp, lokaColors.hairline),
-                        modifier = Modifier.fillMaxWidth(),
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            FilterSegmentItem(
-                                label = stringResource(R.string.filter_original),
-                                isSelected = page.filter == PageFilter.ORIGINAL,
+                        PageFilter.entries.forEach { filter ->
+                            FilterOptionChip(
+                                label = filterLabel(filter),
+                                isSelected = page.filter == filter,
                                 enabled = !isBusy,
-                                onClick = { onSelectFilter(PageFilter.ORIGINAL) },
-                                modifier = Modifier.weight(1f),
-                            )
-                            FilterSegmentItem(
-                                label = stringResource(R.string.filter_grayscale),
-                                isSelected = page.filter == PageFilter.GRAYSCALE,
-                                enabled = !isBusy,
-                                onClick = { onSelectFilter(PageFilter.GRAYSCALE) },
-                                modifier = Modifier.weight(1f),
-                            )
-                            FilterSegmentItem(
-                                label = stringResource(R.string.filter_document),
-                                isSelected = page.filter == PageFilter.DOCUMENT_CONTRAST,
-                                enabled = !isBusy,
-                                onClick = { onSelectFilter(PageFilter.DOCUMENT_CONTRAST) },
-                                modifier = Modifier.weight(1f),
+                                onClick = { onSelectFilter(filter) },
                             )
                         }
                     }
                 }
+
+                Spacer(modifier = Modifier.height(24.dp))
 
                 // Action bar: Putar, Kiri, Kanan, Hapus
                 Row(
@@ -1278,7 +1327,16 @@ private fun PageEditorBottomSheet(
                         modifier = Modifier.weight(1f),
                     )
                 }
+
+                Spacer(modifier = Modifier.height(20.dp))
             }
+
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = lokaColors.hairline,
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
 
             Button(
                 onClick = onDismiss,
@@ -1302,42 +1360,55 @@ private fun PageEditorBottomSheet(
 }
 
 @Composable
-private fun FilterSegmentItem(
+private fun filterLabel(filter: PageFilter): String = when (filter) {
+    PageFilter.ORIGINAL -> stringResource(R.string.filter_original)
+    PageFilter.COLOR_ENHANCE -> stringResource(R.string.filter_color_enhance)
+    PageFilter.GRAYSCALE -> stringResource(R.string.filter_grayscale)
+    PageFilter.DOCUMENT_CONTRAST -> stringResource(R.string.filter_document)
+    PageFilter.BLACK_AND_WHITE -> stringResource(R.string.filter_black_and_white)
+    PageFilter.WARM_PAPER -> stringResource(R.string.filter_warm_paper)
+}
+
+@Composable
+private fun FilterOptionChip(
     label: String,
     isSelected: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     val lokaColors = LokaTheme.colors
 
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(12.dp),
         color = if (isSelected) MaterialTheme.colorScheme.surface else lokaColors.raised,
         contentColor = if (isSelected) {
             MaterialTheme.colorScheme.primary
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
         },
-        border = if (isSelected) BorderStroke(1.dp, lokaColors.hairline) else null,
-        modifier = modifier
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isSelected) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+            } else {
+                lokaColors.hairline
+            },
+        ),
+        modifier = Modifier
             .heightIn(min = 48.dp)
             .semantics { selected = isSelected },
     ) {
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 12.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
+                maxLines = 1,
+                softWrap = false,
             )
         }
     }
@@ -1587,6 +1658,7 @@ private fun SavePdfDialog(
 private fun OcrResultBottomSheet(
     pageLabel: String,
     text: String,
+    language: AppLanguage,
     onTextChange: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -1595,8 +1667,9 @@ private fun OcrResultBottomSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var copiedRecently by remember { mutableStateOf(false) }
 
-    val formattedCharCount = remember(text.length) {
-        NumberFormat.getIntegerInstance(Locale.forLanguageTag("id-ID")).format(text.length)
+    val formattedCharCount = remember(text.length, language) {
+        val localeTag = if (language == AppLanguage.EN) "en-US" else "id-ID"
+        NumberFormat.getIntegerInstance(Locale.forLanguageTag(localeTag)).format(text.length)
     }
 
     LaunchedEffect(copiedRecently) {
@@ -1814,7 +1887,8 @@ private fun copyTextToClipboard(
 }
 
 private fun openPdfExternally(
-    context: Context,
+    activity: Activity,
+    localizedContext: Context,
     uri: Uri,
     onError: (String) -> Unit,
 ) {
@@ -1823,14 +1897,15 @@ private fun openPdfExternally(
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
     try {
-        context.startActivity(intent)
+        activity.startActivity(intent)
     } catch (_: ActivityNotFoundException) {
-        onError(context.getString(R.string.error_open_pdf_unavailable))
+        onError(localizedContext.getString(R.string.error_open_pdf_unavailable))
     }
 }
 
 private fun sharePdfExternally(
-    context: Context,
+    activity: Activity,
+    localizedContext: Context,
     uri: Uri,
     onError: (String) -> Unit,
 ) {
@@ -1841,12 +1916,12 @@ private fun sharePdfExternally(
     }
     val chooser = Intent.createChooser(
         sendIntent,
-        context.getString(R.string.share_pdf_chooser_title),
+        localizedContext.getString(R.string.share_pdf_chooser_title),
     )
     try {
-        context.startActivity(chooser)
+        activity.startActivity(chooser)
     } catch (_: ActivityNotFoundException) {
-        onError(context.getString(R.string.error_share_pdf_unavailable))
+        onError(localizedContext.getString(R.string.error_share_pdf_unavailable))
     }
 }
 

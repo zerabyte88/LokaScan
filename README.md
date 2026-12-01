@@ -5,7 +5,7 @@
 
   **Offline Android document scanner with local page editor, atomic MediaStore PDF export, and bundled on-device Latin OCR without internet permission.**
 
-  [![Version](https://img.shields.io/badge/Version-v1.1.0-2F5D50.svg?style=flat-square)](https://github.com/zerabyte88/LokaScan/releases)
+  [![Version](https://img.shields.io/badge/Version-v1.2.0-2F5D50.svg?style=flat-square)](https://github.com/zerabyte88/LokaScan/releases)
   [![Platform](https://img.shields.io/badge/Platform-Android%2010%2B-10b981.svg?style=flat-square&logo=android&logoColor=white)](https://github.com/zerabyte88/LokaScan/releases)
   [![Architecture](https://img.shields.io/badge/Arch-arm64--v8a-8b5cf6.svg?style=flat-square&logo=arm&logoColor=white)](https://github.com/zerabyte88/LokaScan/releases)
   [![Engine](https://img.shields.io/badge/Engine-Kotlin%20%7C%20Jetpack%20Compose-6366f1.svg?style=flat-square)](https://github.com/zerabyte88/LokaScan/releases)
@@ -28,10 +28,15 @@ Your documents stay strictly on your device with zero network permissions, zero 
 
 ### Hybrid Document Scanner & Local Page Editor
 
-- **Fast Capture & Corner Crop**: Uses Google ML Kit Document Scanner in `SCANNER_MODE_BASE` for automatic document detection, manual 4-corner perspective adjustment, and gallery import (up to 50 pages per capture) without cluttered third-party filter toolbars.
+- **Capture, Crop & Built-In Scanner Filters**: Uses Google ML Kit Document Scanner in `SCANNER_MODE_BASE_WITH_FILTER` for automatic document detection, manual 4-corner perspective adjustment, scanner filters, and gallery import (up to 50 pages per capture).
 - **Multi-Session Page Appending**: Add more scanned pages directly into the active document session at any time without losing existing pages.
-- **On-Device Page Editor Sheet**: Tap any A4 page card to inspect a live preview, switch between **Asli**, **Abu-abu** (grayscale), and **Dokumen** (high-contrast paper/ink) filters, rotate in 90-degree steps, reorder pages left or right, or delete individual pages.
+- **On-Device Page Editor Sheet**: Tap any A4 page card to inspect a live preview, switch between **6 native document filters** (*Original*, *Color Enhance*, *Grayscale*, *Document Contrast*, *Black & White*, and *Warm Paper*), rotate in 90-degree steps, reorder pages left or right, or delete individual pages.
 - **Warm Paper & Ink Compose UI**: Edge-to-edge Jetpack Compose workspace with full Light and Dark themes, tabular monospace page numbering, and accessible touch targets.
+
+### Settings, Localization & About App
+
+- **Live Indonesian & English Switcher**: Switch between **Bahasa Indonesia (ID)** and **English (EN)** in Settings with immediate UI updates and local persistence via `SharedPreferences` (without losing active scanned pages).
+- **About App & License Viewer**: Displays dynamic app version and build number from `PackageManager`, an in-app MIT License viewer, and developer links.
 
 ### Local PDF Export
 
@@ -63,7 +68,7 @@ Your documents stay strictly on your device with zero network permissions, zero 
 | :---: | :---: | :---: |
 | **Language & UI** | Kotlin, Jetpack Compose (BOM `2025.02.00`), Material 3 | Edge-to-edge adaptive Light/Dark interface |
 | **State & Lifecycle** | `lifecycle-viewmodel-compose`, Kotlin Coroutines & `StateFlow` | Unidirectional UI state and cancellation-safe IO |
-| **Document Scanner** | `play-services-mlkit-document-scanner:16.0.0-beta1` | Auto-crop, manual 4-corner adjustment, gallery import |
+| **Document Scanner** | `play-services-mlkit-document-scanner:16.0.0-beta1` | Auto-crop, manual 4-corner adjustment, scanner filters, gallery import |
 | **On-Device OCR** | `com.google.mlkit:text-recognition:16.0.1` | Bundled offline Latin OCR model |
 | **Image & PDF Engine** | Android `BitmapFactory`, `Matrix`, `ColorMatrix`, `PdfDocument` | Native zero-bloat filtering, rotation, and A4 PDF rendering |
 | **Storage Export** | Android `MediaStore.Downloads` (`IS_PENDING`) | Scoped, atomic local PDF saving |
@@ -118,16 +123,16 @@ The debug APK (`arm64-v8a`, application ID `com.phantek.gemini.alhena`) is outpu
 
 ### GitHub Actions CI/CD
 
-Workflow [`.github/workflows/android-build.yml`](.github/workflows/android-build.yml) runs automatically on `push` (`main`/`master`), `pull_request`, and `workflow_dispatch`:
+Workflow [`.github/workflows/android-build.yml`](.github/workflows/android-build.yml) runs automatically on `push` (`main`, `master`, `v*` tags), `pull_request`, and `workflow_dispatch`:
 
 1. Runs `./gradlew testDebugUnitTest assembleDebug --no-daemon`.
 2. Fails the build if the merged debug manifest contains `INTERNET` or `ACCESS_NETWORK_STATE`.
 3. Fails the build if the APK `lib/` directory contains any ABI other than `arm64-v8a`.
 4. Uploads `lokascan-debug-apk` as a workflow artifact.
 
-#### Optional Signed Release APK
+#### Optional Signed Release APK & GitHub Releases
 
-On `push` and `workflow_dispatch`, CI builds and uploads a minified signed release APK (`lokascan-release-apk`, `com.phantek.gemini.alhena`) when all 4 GitHub Repository Secrets are configured (never store real credentials in the repository):
+On `push` (`main`, `master`, `v*`) and `workflow_dispatch`, CI builds a minified signed release APK (`LokaScan-v1.2.0-arm64-v8a.apk` + `.sha256`, `com.phantek.gemini.alhena`), uploads it as `lokascan-release-apk`, and publishes the raw `.apk` and `.sha256` directly to **GitHub Releases** when all 4 GitHub Repository Secrets are configured (never store real credentials in the repository):
 
 <div align="center">
 

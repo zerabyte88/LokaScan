@@ -9,6 +9,7 @@
     <string name="action_add_pages">Tambah halaman</string>
     <string name="action_rescan">Scan ulang</string>
     <string name="action_clear_session">Bersihkan</string>
+    <string name="action_back">Kembali</string>
     <string name="action_save_pdf">Simpan PDF</string>
     <string name="action_read_text">Baca teks</string>
     <string name="action_edit_page">Atur halaman %1$s</string>
@@ -35,8 +36,11 @@
     <string name="editor_rotation_format">%1$d°</string>
     <string name="editor_filter_section">Filter</string>
     <string name="filter_original">Asli</string>
+    <string name="filter_color_enhance">Cerah</string>
     <string name="filter_grayscale">Abu-abu</string>
     <string name="filter_document">Dokumen</string>
+    <string name="filter_black_and_white">Hitam putih</string>
+    <string name="filter_warm_paper">Hangat</string>
 
     <string name="save_dialog_title">Simpan sebagai PDF</string>
     <string name="save_dialog_label">Nama berkas</string>
@@ -55,10 +59,29 @@
 
     <string name="cd_page_preview">Pratinjau halaman %1$s</string>
     <string name="cd_empty_illustration">Ilustrasi tumpukan kertas dokumen</string>
+    <string name="cd_developer_avatar">Avatar pengembang zerabyte88</string>
 
     <string name="error_scan_empty">Tidak ada halaman yang diterima dari pemindai</string>
     <string name="error_scanner_unavailable">Pemindai dokumen tidak dapat dibuka di perangkat ini</string>
     <string name="error_open_pdf_unavailable">Tidak ada aplikasi penampil PDF yang terpasang</string>
     <string name="error_share_pdf_unavailable">Tidak ada aplikasi yang dapat menerima berkas PDF</string>
     <string name="share_pdf_chooser_title">Bagikan PDF</string>
+
+    <string name="settings_title">Pengaturan</string>
+    <string name="settings_section_general">Umum</string>
+    <string name="settings_language_title">Bahasa</string>
+    <string name="settings_language_dialog_title">Pilih bahasa</string>
+    <string name="settings_about_title">Tentang aplikasi</string>
+    <string name="settings_app_version">Versi aplikasi</string>
+    <string name="settings_version_format">v%1$s</string>
+    <string name="settings_build_number">Nomor build</string>
+    <string name="settings_license_label">Lisensi</string>
+    <string name="settings_license_value">MIT License</string>
+    <string name="settings_developer_name">Developer: zerabyte88</string>
+    <string name="settings_developer_handle">github.com/zerabyte88</string>
+    <string name="settings_github_action">GitHub</string>
+    <string name="license_dialog_title">Lisensi</string>
+    <string name="license_version_format">v%1$s (%2$d)</string>
+    <string name="license_copyright">Copyright © 2026 zerabyte88</string>
+    <string name="license_mit_body">Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files, to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, subject to the MIT License terms. The Software is provided as is, without warranty of any kind.</string>
 </resources>

@@ -12,7 +12,9 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
+import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.io.OutputStream
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -21,8 +23,6 @@ object PageImageProcessor {
     private const val A4_SHORT_SIDE_PX = 1240
     private const val A4_LONG_SIDE_PX = 1754
     private const val PDF_PAGE_MARGIN_PX = 36
-    private const val DOCUMENT_CONTRAST_SCALE = 1.35f
-    private const val DOCUMENT_BRIGHTNESS_OFFSET = -28f
 
     fun normalizeRotation(degrees: Int): Int {
         val normalized = ((degrees % 360) + 360) % 360
@@ -66,13 +66,13 @@ object PageImageProcessor {
         filter: PageFilter,
         maxDimensionPx: Int,
     ): Bitmap? {
-        val resolver = context.contentResolver
         val boundsOptions = BitmapFactory.Options().apply {
             inJustDecodeBounds = true
         }
-        resolver.openInputStream(uri)?.use { stream ->
+        val boundsStream = openUriInputStream(context, uri) ?: return null
+        boundsStream.use { stream ->
             BitmapFactory.decodeStream(stream, null, boundsOptions)
-        } ?: return null
+        }
 
         val srcWidth = boundsOptions.outWidth
         val srcHeight = boundsOptions.outHeight
@@ -84,7 +84,8 @@ object PageImageProcessor {
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
 
-        var current = resolver.openInputStream(uri)?.use { stream ->
+        val decodeStream = openUriInputStream(context, uri) ?: return null
+        var current = decodeStream.use { stream ->
             BitmapFactory.decodeStream(stream, null, decodeOptions)
         } ?: return null
 
@@ -203,6 +204,21 @@ object PageImageProcessor {
         }
     }
 
+    private fun openUriInputStream(context: Context, uri: Uri): InputStream? {
+        val contentStream = runCatching {
+            context.contentResolver.openInputStream(uri)
+        }.getOrNull()
+        if (contentStream != null) return contentStream
+
+        if (uri.scheme == "file") {
+            val file = uri.path?.let(::File)?.takeIf { it.isFile }
+            if (file != null) {
+                return runCatching { file.inputStream() }.getOrNull()
+            }
+        }
+        return null
+    }
+
     private fun calculateInSampleSize(width: Int, height: Int, maxDimensionPx: Int): Int {
         var inSampleSize = 1
         val longest = max(width, height)
@@ -214,21 +230,42 @@ object PageImageProcessor {
 
     private fun buildFilterMatrix(filter: PageFilter): ColorMatrix? = when (filter) {
         PageFilter.ORIGINAL -> null
-        PageFilter.GRAYSCALE -> ColorMatrix().apply { setSaturation(0f) }
-        PageFilter.DOCUMENT_CONTRAST -> {
-            val matrix = ColorMatrix().apply { setSaturation(0f) }
-            val c = DOCUMENT_CONTRAST_SCALE
-            val b = DOCUMENT_BRIGHTNESS_OFFSET
-            val contrast = ColorMatrix(
-                floatArrayOf(
-                    c, 0f, 0f, 0f, b,
-                    0f, c, 0f, 0f, b,
-                    0f, 0f, c, 0f, b,
-                    0f, 0f, 0f, 1f, 0f,
-                ),
-            )
-            matrix.postConcat(contrast)
-            matrix
+        PageFilter.COLOR_ENHANCE -> ColorMatrix().apply {
+            setSaturation(1.12f)
+            postConcat(contrastMatrix(scale = 1.22f, brightnessOffset = 12f))
+        }
+        PageFilter.GRAYSCALE -> ColorMatrix().apply {
+            setSaturation(0f)
+            postConcat(contrastMatrix(scale = 1.08f, brightnessOffset = -4f))
+        }
+        PageFilter.DOCUMENT_CONTRAST -> ColorMatrix().apply {
+            setSaturation(0f)
+            postConcat(contrastMatrix(scale = 1.45f, brightnessOffset = -32f))
+        }
+        PageFilter.BLACK_AND_WHITE -> ColorMatrix().apply {
+            setSaturation(0f)
+            postConcat(contrastMatrix(scale = 2.4f, brightnessOffset = -145f))
+        }
+        PageFilter.WARM_PAPER -> contrastMatrix(scale = 1.10f, brightnessOffset = 4f).apply {
+            postConcat(rgbScaleMatrix(red = 1.04f, green = 1.0f, blue = 0.92f))
         }
     }
+
+    private fun contrastMatrix(scale: Float, brightnessOffset: Float): ColorMatrix = ColorMatrix(
+        floatArrayOf(
+            scale, 0f, 0f, 0f, brightnessOffset,
+            0f, scale, 0f, 0f, brightnessOffset,
+            0f, 0f, scale, 0f, brightnessOffset,
+            0f, 0f, 0f, 1f, 0f,
+        ),
+    )
+
+    private fun rgbScaleMatrix(red: Float, green: Float, blue: Float): ColorMatrix = ColorMatrix(
+        floatArrayOf(
+            red, 0f, 0f, 0f, 0f,
+            0f, green, 0f, 0f, 0f,
+            0f, 0f, blue, 0f, 0f,
+            0f, 0f, 0f, 1f, 0f,
+        ),
+    )
 }

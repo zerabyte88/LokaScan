@@ -122,4 +122,30 @@ class ScanViewModelTest {
         )
         assertArrayEquals(intArrayOf(40, 40, 960, 760), rect)
     }
+
+    @Test
+    fun pageFilter_containsAllSixDocumentFilters() {
+        assertEquals(
+            listOf(
+                PageFilter.ORIGINAL,
+                PageFilter.COLOR_ENHANCE,
+                PageFilter.GRAYSCALE,
+                PageFilter.DOCUMENT_CONTRAST,
+                PageFilter.BLACK_AND_WHITE,
+                PageFilter.WARM_PAPER,
+            ),
+            PageFilter.entries,
+        )
+    }
+
+    @Test
+    fun appLanguage_fromCodeResolvesKnownAndFallsBackToIndonesian() {
+        assertEquals(AppLanguage.ID, AppLanguage.fromCode("id"))
+        assertEquals(AppLanguage.ID, AppLanguage.fromCode("ID"))
+        assertEquals(AppLanguage.EN, AppLanguage.fromCode("en"))
+        assertEquals(AppLanguage.EN, AppLanguage.fromCode("EN"))
+        assertEquals(AppLanguage.ID, AppLanguage.fromCode(null))
+        assertEquals(AppLanguage.ID, AppLanguage.fromCode(""))
+        assertEquals(AppLanguage.ID, AppLanguage.fromCode("fr"))
+    }
 }

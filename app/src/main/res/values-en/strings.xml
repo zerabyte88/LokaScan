@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LokaScan</string>
+
+    <string name="empty_title">No scanned pages yet</string>
+    <string name="empty_subtitle">Capture documents to build local PDFs or copy text without an internet connection</string>
+
+    <string name="action_scan_document">Scan document</string>
+    <string name="action_add_pages">Add pages</string>
+    <string name="action_rescan">Rescan</string>
+    <string name="action_clear_session">Clear</string>
+    <string name="action_back">Back</string>
+    <string name="action_save_pdf">Save PDF</string>
+    <string name="action_read_text">Read text</string>
+    <string name="action_edit_page">Edit page %1$s</string>
+    <string name="action_read_page_text">Read text on page %1$s</string>
+    <string name="action_open_pdf">Open PDF</string>
+    <string name="action_share_pdf">Share</string>
+    <string name="action_copy_all">Copy all</string>
+    <string name="action_copied">Copied</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_save">Save</string>
+    <string name="action_done">Done</string>
+    <string name="action_close">Close</string>
+    <string name="action_dismiss_message">Dismiss message</string>
+    <string name="action_rotate">Rotate</string>
+    <string name="action_move_left">Left</string>
+    <string name="action_move_right">Right</string>
+    <string name="action_delete">Delete</string>
+
+    <string name="page_count_format">%1$s pages</string>
+    <string name="workspace_subtitle_ready">Tap a page to adjust filters or rotation, then save as PDF</string>
+    <string name="saved_banner_title">Saved to Downloads</string>
+
+    <string name="editor_page_title">Page %1$s</string>
+    <string name="editor_rotation_format">%1$d°</string>
+    <string name="editor_filter_section">Filter</string>
+    <string name="filter_original">Original</string>
+    <string name="filter_color_enhance">Bright</string>
+    <string name="filter_grayscale">Grayscale</string>
+    <string name="filter_document">Document</string>
+    <string name="filter_black_and_white">B &amp; W</string>
+    <string name="filter_warm_paper">Warm</string>
+
+    <string name="save_dialog_title">Save as PDF</string>
+    <string name="save_dialog_label">File name</string>
+    <string name="save_dialog_helper">Saved to the Downloads folder as a local PDF</string>
+    <string name="save_dialog_suffix">.pdf</string>
+
+    <string name="ocr_sheet_title">Extracted text</string>
+    <string name="ocr_char_count_format">%1$s characters</string>
+    <string name="ocr_empty_hint">No readable text found on this page</string>
+    <string name="ocr_field_label">Document text</string>
+    <string name="ocr_copied_notice">Text copied to clipboard</string>
+    <string name="ocr_clipboard_label">LokaScan text</string>
+
+    <string name="status_saving_pdf">Saving PDF to Downloads</string>
+    <string name="status_running_ocr">Reading text locally</string>
+
+    <string name="cd_page_preview">Preview of page %1$s</string>
+    <string name="cd_empty_illustration">Illustration of stacked paper sheets</string>
+    <string name="cd_developer_avatar">Developer avatar for zerabyte88</string>
+
+    <string name="error_scan_empty">No pages returned by the scanner</string>
+    <string name="error_scanner_unavailable">Document scanner could not be opened on this device</string>
+    <string name="error_open_pdf_unavailable">No PDF viewer app installed</string>
+    <string name="error_share_pdf_unavailable">No app available to share this PDF</string>
+    <string name="share_pdf_chooser_title">Share PDF</string>
+
+    <string name="settings_title">Settings</string>
+    <string name="settings_section_general">General</string>
+    <string name="settings_language_title">Language</string>
+    <string name="settings_language_dialog_title">Choose language</string>
+    <string name="settings_about_title">About app</string>
+    <string name="settings_app_version">App version</string>
+    <string name="settings_version_format">v%1$s</string>
+    <string name="settings_build_number">Build number</string>
+    <string name="settings_license_label">License</string>
+    <string name="settings_license_value">MIT License</string>
+    <string name="settings_developer_name">Developer: zerabyte88</string>
+    <string name="settings_developer_handle">github.com/zerabyte88</string>
+    <string name="settings_github_action">GitHub</string>
+    <string name="license_dialog_title">License</string>
+    <string name="license_version_format">v%1$s (%2$d)</string>
+    <string name="license_copyright">Copyright © 2026 zerabyte88</string>
+    <string name="license_mit_body">Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files, to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, subject to the MIT License terms. The Software is provided as is, without warranty of any kind.</string>
+</resources>
