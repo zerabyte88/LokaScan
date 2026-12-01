@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LokaScan</string>
+    <string name="status_local_offline">Lokal · Offline</string>
+
+    <string name="empty_title">Belum ada lembar scan</string>
+    <string name="empty_subtitle">Foto dokumen untuk menyusun PDF lokal atau menyalin teks tanpa koneksi internet</string>
+
+    <string name="action_scan_document">Scan dokumen</string>
+    <string name="action_rescan">Scan ulang</string>
+    <string name="action_clear_session">Bersihkan</string>
+    <string name="action_save_pdf">Simpan PDF</string>
+    <string name="action_read_text">Baca teks</string>
+    <string name="action_read_page_text">Baca teks halaman %1$s</string>
+    <string name="action_open_pdf">Buka PDF</string>
+    <string name="action_share_pdf">Bagikan</string>
+    <string name="action_copy_all">Salin semua</string>
+    <string name="action_copied">Tersalin</string>
+    <string name="action_cancel">Batal</string>
+    <string name="action_save">Simpan</string>
+    <string name="action_close">Tutup</string>
+    <string name="action_dismiss_message">Tutup pesan</string>
+
+    <string name="page_count_format">%1$s halaman</string>
+    <string name="workspace_subtitle_ready">Siap disimpan ke Downloads atau dibaca teksnya</string>
+    <string name="saved_banner_title">Tersimpan di Downloads</string>
+
+    <string name="save_dialog_title">Simpan sebagai PDF</string>
+    <string name="save_dialog_label">Nama berkas</string>
+    <string name="save_dialog_helper">Berkas disimpan ke folder Downloads sebagai PDF lokal</string>
+    <string name="save_dialog_suffix">.pdf</string>
+
+    <string name="ocr_sheet_title">Teks hasil baca</string>
+    <string name="ocr_char_count_format">%1$s karakter</string>
+    <string name="ocr_empty_hint">Tidak ada teks yang terbaca pada lembar ini</string>
+    <string name="ocr_field_label">Teks dokumen</string>
+    <string name="ocr_copied_notice">Teks disalin ke papan klip</string>
+    <string name="ocr_clipboard_label">Teks LokaScan</string>
+
+    <string name="status_saving_pdf">Menyimpan PDF ke Downloads</string>
+    <string name="status_running_ocr">Membaca teks secara lokal</string>
+
+    <string name="cd_page_preview">Pratinjau halaman %1$s</string>
+    <string name="cd_empty_illustration">Ilustrasi tumpukan kertas dokumen</string>
+
+    <string name="error_scan_empty">Tidak ada halaman yang diterima dari pemindai</string>
+    <string name="error_scanner_unavailable">Pemindai dokumen tidak dapat dibuka di perangkat ini</string>
+    <string name="error_open_pdf_unavailable">Tidak ada aplikasi penampil PDF yang terpasang</string>
+    <string name="error_share_pdf_unavailable">Tidak ada aplikasi yang dapat menerima berkas PDF</string>
+    <string name="share_pdf_chooser_title">Bagikan PDF</string>
+</resources>

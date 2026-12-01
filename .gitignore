@@ -1,0 +1,31 @@
+# Gradle & build outputs
+.gradle/
+.kotlin/
+build/
+app/build/
+captures/
+.cxx/
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.DS_Store
+
+# Local environment & secrets
+local.properties
+.env
+.env.*
+!.env.example
+key.properties
+*.jks
+*.keystore
+*.pem
+*.key
+*.p12
+secrets.*
+credentials.*
+service-account*.json
+google-services.json
+GoogleService-Info.plist
