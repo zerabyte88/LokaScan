@@ -1,60 +1,149 @@
-# LokaScan
+<div align="center">
+  <img src="assets/app_icon_readme.png" alt="LokaScan" width="120" />
 
-**LokaScan** (`com.local.lokascan`) adalah aplikasi Android offline untuk memindai dokumen multi-halaman ke file PDF lokal dan menyalin teks lewat OCR tanpa izin internet.
+  # LokaScan
 
-## Fitur Utama
+  **Offline Android document scanner with local page editor, atomic MediaStore PDF export, and bundled on-device Latin OCR without internet permission.**
 
-- **Pemindaian dokumen multi-halaman**: mendukung pemotongan otomatis, penyesuaian sudut manual, rotasi, filter dokumen, dan impor galeri hingga 50 halaman menggunakan ML Kit Document Scanner.
-- **Simpan PDF ke Downloads**: menyimpan hasil PDF langsung ke folder `Downloads` menggunakan `MediaStore` dengan penulisan atomik (`IS_PENDING`), tanpa memerlukan izin akses penyimpanan.
-- **OCR teks Latin offline**: mengekstrak teks dari satu halaman atau seluruh dokumen menggunakan model ML Kit Text Recognition yang dibundel langsung di dalam aplikasi, lengkap dengan lembar hasil yang dapat disunting dan disalin.
-- **Antarmuka Compose terang dan gelap**: dibangun dengan Jetpack Compose dan mendukung tema terang serta gelap mengikuti sistem.
+  [![Version](https://img.shields.io/badge/Version-v1.1.0-2F5D50.svg?style=flat-square)](https://github.com/zerabyte88/LokaScan/releases)
+  [![Platform](https://img.shields.io/badge/Platform-Android%2010%2B-10b981.svg?style=flat-square&logo=android&logoColor=white)](https://github.com/zerabyte88/LokaScan/releases)
+  [![Architecture](https://img.shields.io/badge/Arch-arm64--v8a-8b5cf6.svg?style=flat-square&logo=arm&logoColor=white)](https://github.com/zerabyte88/LokaScan/releases)
+  [![Engine](https://img.shields.io/badge/Engine-Kotlin%20%7C%20Jetpack%20Compose-6366f1.svg?style=flat-square)](https://github.com/zerabyte88/LokaScan/releases)
+  [![License](https://img.shields.io/badge/License-MIT-f59e0b.svg?style=flat-square&logo=open-source-initiative&logoColor=white)](LICENSE)
 
-## Privasi dan Spesifikasi Target
+  [Download APK](https://github.com/zerabyte88/LokaScan/releases/latest) • [Features](#features) • [Privacy](#privacy) • [Tech Stack](#tech-stack) • [Permissions](#permissions) • [Build](#build-from-source) • [License](#license)
+</div>
 
-- **Tanpa izin jaringan dan penyimpanan**: izin `INTERNET` dan `ACCESS_NETWORK_STATE` dihapus secara eksplisit pada `AndroidManifest.xml` menggunakan `tools:node="remove"`. Aplikasi juga tidak meminta izin `CAMERA` atau penyimpanan, dan menonaktifkan pencadangan cloud (`android:allowBackup="false"`).
-- **Target perangkat**: Android 10+ (`minSdk = 29`, `targetSdk = 35`, `compileSdk = 35`), khusus arsitektur 64-bit (`arm64-v8a`).
-- **Catatan pemrosesan**: pemindaian dokumen dan OCR dijalankan secara lokal di perangkat (on-device). Modul ML Kit Document Scanner disediakan melalui Google Play Services pada perangkat.
+---
 
-## Build Lokal dan Pengujian
+## Overview
 
-Prasyarat: JDK 21 (atau JDK 17+) dan Android SDK (API 35) yang terpasang melalui `ANDROID_HOME` atau `local.properties`.
+LokaScan is a lightweight, offline-first Android document scanner built in Kotlin and Jetpack Compose. Capture multi-page paper documents, adjust rotation, filters, and page order locally, export clean A4 PDFs directly to `Downloads`, and copy extracted text with bundled on-device OCR.
 
-Windows:
+Your documents stay strictly on your device with zero network permissions, zero telemetry, zero accounts, and zero cloud uploads.
+
+---
+
+## Features
+
+### Hybrid Document Scanner & Local Page Editor
+
+- **Fast Capture & Corner Crop**: Uses Google ML Kit Document Scanner in `SCANNER_MODE_BASE` for automatic document detection, manual 4-corner perspective adjustment, and gallery import (up to 50 pages per capture) without cluttered third-party filter toolbars.
+- **Multi-Session Page Appending**: Add more scanned pages directly into the active document session at any time without losing existing pages.
+- **On-Device Page Editor Sheet**: Tap any A4 page card to inspect a live preview, switch between **Asli**, **Abu-abu** (grayscale), and **Dokumen** (high-contrast paper/ink) filters, rotate in 90-degree steps, reorder pages left or right, or delete individual pages.
+- **Warm Paper & Ink Compose UI**: Edge-to-edge Jetpack Compose workspace with full Light and Dark themes, tabular monospace page numbering, and accessible touch targets.
+
+### Local PDF Export
+
+- **Zero-Permission `Downloads` Save**: Writes multi-page PDF files directly into the shared `Downloads` folder using Android's native `MediaStore.Downloads` API (`minSdk = 29`).
+- **Atomic Writes**: Uses `IS_PENDING = 1` during export and removes incomplete rows on error or cancellation so corrupted PDFs are never left behind.
+- **Smart Export Pipeline**: Stream-copies the original scanner PDF when no local edits were made, or renders transformed pages into crisp portrait/landscape A4 PDFs using native `android.graphics.pdf.PdfDocument` when rotated, filtered, reordered, deleted, or appended.
+
+### On-Device OCR
+
+- **Bundled Offline Latin Text Recognition**: Powered by `com.google.mlkit:text-recognition:16.0.1` bundled directly in the APK so text recognition works immediately offline.
+- **Single-Page & Full-Document Extraction**: Extract text from an individual page or across every page (respecting current rotation, filter, and page order) into an editable bottom sheet with tabular character counts and one-tap clipboard copy.
+
+---
+
+## Privacy
+
+- **Zero Network Access**: Both `android.permission.INTERNET` and `android.permission.ACCESS_NETWORK_STATE` are explicitly stripped from the merged manifest via `tools:node="remove"` and enforced in CI on every commit.
+- **No Camera or Storage Permissions**: Scanning is delegated through the system/Play Services document scanner intent and PDF output uses scoped `MediaStore.Downloads`, requiring zero runtime permissions.
+- **No Cloud Backup**: `android:allowBackup="false"` disables automatic cloud backup of local app data.
+- **On-Device Processing Note**: Document scanning and OCR run locally on the device; the ML Kit Document Scanner module is supplied on-device via Google Play Services.
+
+---
+
+## Tech Stack
+
+<div align="center">
+
+| Layer | Package / Tool | Role |
+| :---: | :---: | :---: |
+| **Language & UI** | Kotlin, Jetpack Compose (BOM `2025.02.00`), Material 3 | Edge-to-edge adaptive Light/Dark interface |
+| **State & Lifecycle** | `lifecycle-viewmodel-compose`, Kotlin Coroutines & `StateFlow` | Unidirectional UI state and cancellation-safe IO |
+| **Document Scanner** | `play-services-mlkit-document-scanner:16.0.0-beta1` | Auto-crop, manual 4-corner adjustment, gallery import |
+| **On-Device OCR** | `com.google.mlkit:text-recognition:16.0.1` | Bundled offline Latin OCR model |
+| **Image & PDF Engine** | Android `BitmapFactory`, `Matrix`, `ColorMatrix`, `PdfDocument` | Native zero-bloat filtering, rotation, and A4 PDF rendering |
+| **Storage Export** | Android `MediaStore.Downloads` (`IS_PENDING`) | Scoped, atomic local PDF saving |
+| **Build System** | Gradle `9.9.3`, AGP `9.5.3`, R8 Full Mode | Compact 64-bit (`arm64-v8a`) builds |
+
+</div>
+
+---
+
+## Permissions
+
+LokaScan requests **zero runtime or network permissions**.
+
+<div align="center">
+
+| Permission | Status | Reason |
+| :--- | :---: | :--- |
+| `android.permission.INTERNET` | **Removed** (`tools:node="remove"`) | Strictly offline; verified in CI against merged manifest |
+| `android.permission.ACCESS_NETWORK_STATE` | **Removed** (`tools:node="remove"`) | No network state probing; verified in CI |
+| `android.permission.CAMERA` | **Not requested** | Delegated via ML Kit Document Scanner intent |
+| `READ_EXTERNAL_STORAGE` / `WRITE_EXTERNAL_STORAGE` | **Not requested** | Scoped `MediaStore.Downloads` on Android 10+ (`minSdk = 29`) |
+
+</div>
+
+---
+
+## Build from Source
+
+### Prerequisites
+
+- JDK 21 (or JDK 17+)
+- Android SDK (API 35) configured via `ANDROID_HOME` or git-ignored `local.properties`
+
+### Local Debug Build & Unit Tests
+
+```bash
+# Clone the repository
+git clone https://github.com/zerabyte88/LokaScan.git
+cd LokaScan
+
+# Run unit tests and build the 64-bit debug APK
+./gradlew testDebugUnitTest assembleDebug
+```
+
+On Windows PowerShell:
 
 ```powershell
 .\gradlew.bat testDebugUnitTest assembleDebug
 ```
 
-Linux / macOS:
+The debug APK (`arm64-v8a`, application ID `com.phantek.gemini.alhena`) is output to `app/build/outputs/apk/debug/app-debug.apk`.
 
-```bash
-./gradlew testDebugUnitTest assembleDebug
-```
+### GitHub Actions CI/CD
 
-Hasil debug APK berada di `app/build/outputs/apk/debug/app-debug.apk`.
+Workflow [`.github/workflows/android-build.yml`](.github/workflows/android-build.yml) runs automatically on `push` (`main`/`master`), `pull_request`, and `workflow_dispatch`:
 
-## CI/CD GitHub Actions
+1. Runs `./gradlew testDebugUnitTest assembleDebug --no-daemon`.
+2. Fails the build if the merged debug manifest contains `INTERNET` or `ACCESS_NETWORK_STATE`.
+3. Fails the build if the APK `lib/` directory contains any ABI other than `arm64-v8a`.
+4. Uploads `lokascan-debug-apk` as a workflow artifact.
 
-Workflow [`.github/workflows/android-build.yml`](.github/workflows/android-build.yml) berjalan otomatis pada `push` ke branch `main`/`master`, `pull_request`, dan `workflow_dispatch`:
+#### Optional Signed Release APK
 
-1. Menjalankan unit test (`testDebugUnitTest`) dan membuat debug APK (`assembleDebug`).
-2. Memverifikasi manifest gabungan tidak mengandung `android.permission.INTERNET` maupun `android.permission.ACCESS_NETWORK_STATE`.
-3. Memverifikasi folder `lib/` pada APK hanya berisi arsitektur `arm64-v8a`.
-4. Mengunggah artifact `lokascan-debug-apk`.
+On `push` and `workflow_dispatch`, CI builds and uploads a minified signed release APK (`lokascan-release-apk`, `com.phantek.gemini.alhena`) when all 4 GitHub Repository Secrets are configured (never store real credentials in the repository):
 
-### Release APK Bertanda Tangan (Opsional)
+<div align="center">
 
-Pada event `push` dan `workflow_dispatch`, workflow akan otomatis membuat dan mengunggah `lokascan-release-apk` apabila seluruh 4 GitHub Repository Secrets berikut dikonfigurasi (jangan menyimpan nilai asli di dalam repositori):
+| Secret Name | Purpose | Placeholder Example |
+| :--- | :--- | :--- |
+| `KEYSTORE_BASE64` | Base64-encoded `.jks` signing keystore | `YOUR_BASE64_ENCODED_KEYSTORE` |
+| `KEYSTORE_PASSWORD` | Keystore password | `YOUR_KEYSTORE_PASSWORD` |
+| `KEY_ALIAS` | Signing key alias | `YOUR_KEY_ALIAS` |
+| `KEY_PASSWORD` | Signing key password | `YOUR_KEY_PASSWORD` |
 
-| Nama Secret | Deskripsi | Contoh Nilai Placeholder |
-| --- | --- | --- |
-| `KEYSTORE_BASE64` | Isi file keystore `.jks` yang dikodekan ke Base64 | `YOUR_BASE64_ENCODED_KEYSTORE` |
-| `KEYSTORE_PASSWORD` | Kata sandi keystore | `YOUR_KEYSTORE_PASSWORD` |
-| `KEY_ALIAS` | Nama alias kunci penandatanganan | `YOUR_KEY_ALIAS` |
-| `KEY_PASSWORD` | Kata sandi kunci alias | `YOUR_KEY_PASSWORD` |
+</div>
 
-Jika salah satu secret belum diisi, tahap release dilewati secara aman dan build debug tetap berjalan normal.
+If any secret is unset, the release signing step is skipped cleanly while unit tests and the debug APK continue normally.
 
-## Lisensi
+---
 
-Proyek ini menggunakan lisensi MIT. Lihat file [LICENSE](LICENSE) untuk detail lengkap.
+## License
+
+This project is open-source software licensed under the **[MIT License](LICENSE)**.

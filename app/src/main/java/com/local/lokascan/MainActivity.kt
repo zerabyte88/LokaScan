@@ -6,8 +6,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
 import android.util.LruCache
@@ -61,6 +59,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
@@ -71,8 +72,10 @@ import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.RotateRight
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.TextSnippet
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -100,7 +103,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -112,10 +114,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -137,6 +141,7 @@ import kotlinx.coroutines.withContext
 
 private const val A4_ASPECT_RATIO = 0.707f
 private const val THUMBNAIL_MAX_DIMENSION_PX = 640
+private const val EDITOR_PREVIEW_MAX_DIMENSION_PX = 960
 private const val THUMBNAIL_CACHE_MAX_ITEMS = 24
 private const val SCAN_PAGE_LIMIT = 50
 
@@ -155,53 +160,75 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun LokaScanApp(
     activity: Activity,
-    viewModel: ScanViewModel = viewModel(),
+    viewModel: ScanViewModel = viewModel(
+        initializer = { ScanViewModel(activity.application) },
+    ),
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     var showSaveDialog by remember { mutableStateOf(false) }
-
-    val scannerOptions = remember {
-        GmsDocumentScannerOptions.Builder()
-            .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_BASE_WITH_FILTER)
-            .setResultFormats(
-                GmsDocumentScannerOptions.RESULT_FORMAT_PDF,
-                GmsDocumentScannerOptions.RESULT_FORMAT_JPEG,
-            )
-            .setGalleryImportAllowed(true)
-            .setPageLimit(SCAN_PAGE_LIMIT)
-            .build()
-    }
-    val scanner = remember(scannerOptions) {
-        GmsDocumentScanning.getClient(scannerOptions)
-    }
+    var appendNextScan by remember { mutableStateOf(false) }
 
     val scannerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult(),
     ) { activityResult ->
         if (activityResult.resultCode == Activity.RESULT_OK) {
-            val scanResult = GmsDocumentScanningResult.fromActivityResultIntent(activityResult.data)
-            val pdfUri = scanResult?.pdf?.uri
-            val pageUris = scanResult?.pages?.map { it.imageUri }.orEmpty()
-            if (pdfUri != null || pageUris.isNotEmpty()) {
-                viewModel.onScanResult(pdfUri = pdfUri, pageUris = pageUris)
-            } else {
-                viewModel.onScanError(context.getString(R.string.error_scan_empty))
+            runCatching {
+                GmsDocumentScanningResult.fromActivityResultIntent(activityResult.data)
+            }.onSuccess { scanResult ->
+                val pdfUri = scanResult?.pdf?.uri
+                val pageUris = scanResult?.pages?.map { it.imageUri }.orEmpty()
+                if (pdfUri != null || pageUris.isNotEmpty()) {
+                    viewModel.onScanResult(
+                        pdfUri = pdfUri,
+                        pageUris = pageUris,
+                        append = appendNextScan,
+                    )
+                } else {
+                    viewModel.onScanError(context.getString(R.string.error_scan_empty))
+                }
+            }.onFailure { error ->
+                val fallback = context.getString(R.string.error_scan_empty)
+                val detail = error.localizedMessage?.takeIf { it.isNotBlank() }
+                viewModel.onScanError(detail ?: fallback)
             }
         }
     }
 
-    fun launchDocumentScanner() {
-        scanner.getStartScanIntent(activity)
-            .addOnSuccessListener { intentSender ->
-                scannerLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
-            }
-            .addOnFailureListener { error ->
-                val fallback = context.getString(R.string.error_scanner_unavailable)
-                val detail = error.localizedMessage?.takeIf { it.isNotBlank() }
-                viewModel.onScanError(detail ?: fallback)
-            }
+    fun launchDocumentScanner(append: Boolean) {
+        appendNextScan = append
+        val fallback = context.getString(R.string.error_scanner_unavailable)
+        runCatching {
+            val scannerOptions = GmsDocumentScannerOptions.Builder()
+                .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_BASE)
+                .setResultFormats(
+                    GmsDocumentScannerOptions.RESULT_FORMAT_PDF,
+                    GmsDocumentScannerOptions.RESULT_FORMAT_JPEG,
+                )
+                .setGalleryImportAllowed(true)
+                .setPageLimit(SCAN_PAGE_LIMIT)
+                .build()
+            GmsDocumentScanning.getClient(scannerOptions)
+                .getStartScanIntent(activity)
+        }.onSuccess { intentTask ->
+            intentTask
+                .addOnSuccessListener { intentSender ->
+                    runCatching {
+                        scannerLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
+                    }.onFailure { error ->
+                        val detail = error.localizedMessage?.takeIf { it.isNotBlank() }
+                        viewModel.onScanError(detail ?: fallback)
+                    }
+                }
+                .addOnFailureListener { error ->
+                    val detail = error.localizedMessage?.takeIf { it.isNotBlank() }
+                    viewModel.onScanError(detail ?: fallback)
+                }
+        }.onFailure { error ->
+            val detail = error.localizedMessage?.takeIf { it.isNotBlank() }
+            viewModel.onScanError(detail ?: fallback)
+        }
     }
 
     LaunchedEffect(uiState.statusMessage) {
@@ -213,7 +240,7 @@ private fun LokaScanApp(
         viewModel.consumeMessages()
     }
 
-    val hasScan = uiState.pageUris.isNotEmpty() || uiState.pdfUri != null
+    val hasScan = uiState.pages.isNotEmpty() || uiState.sourcePdfUri != null
     val isBusy = uiState.isSavingPdf || uiState.isRunningOcr
 
     Scaffold(
@@ -225,7 +252,8 @@ private fun LokaScanApp(
             LokaTopBar(
                 hasScan = hasScan,
                 isBusy = isBusy,
-                onRescan = ::launchDocumentScanner,
+                onAddPages = { launchDocumentScanner(append = true) },
+                onRescan = { launchDocumentScanner(append = false) },
                 onClearSession = viewModel::clearSession,
             )
         },
@@ -238,8 +266,8 @@ private fun LokaScanApp(
                     shrinkVertically(tween(220, easing = LokaScanEasing)),
             ) {
                 WorkspaceActionBar(
-                    canSavePdf = uiState.pdfUri != null && !isBusy,
-                    canRunOcr = uiState.pageUris.isNotEmpty() && !isBusy,
+                    canSavePdf = (uiState.pages.isNotEmpty() || uiState.sourcePdfUri != null) && !isBusy,
+                    canRunOcr = uiState.pages.isNotEmpty() && !isBusy,
                     onSavePdf = { showSaveDialog = true },
                     onReadAllText = viewModel::runOcrAllPages,
                 )
@@ -303,12 +331,13 @@ private fun LokaScanApp(
                 ) { activeWorkspace ->
                     if (!activeWorkspace) {
                         EmptyScanWorkspace(
-                            onScanClick = ::launchDocumentScanner,
+                            onScanClick = { launchDocumentScanner(append = false) },
                         )
                     } else {
                         ScannedDocumentWorkspace(
                             uiState = uiState,
                             isBusy = isBusy,
+                            onEditPage = viewModel::selectPage,
                             onRunPageOcr = viewModel::runOcrSinglePage,
                             onOpenSavedPdf = { uri ->
                                 openPdfExternally(
@@ -342,6 +371,23 @@ private fun LokaScanApp(
         )
     }
 
+    val selectedPageIndex = uiState.pages.indexOfFirst { it.id == uiState.selectedPageId }
+    if (selectedPageIndex >= 0) {
+        val selectedPage = uiState.pages[selectedPageIndex]
+        PageEditorBottomSheet(
+            page = selectedPage,
+            pageIndex = selectedPageIndex,
+            totalPages = uiState.pages.size,
+            isBusy = isBusy,
+            onSelectFilter = { filter -> viewModel.setPageFilter(selectedPage.id, filter) },
+            onRotate = { viewModel.rotatePage(selectedPage.id, 90) },
+            onMoveLeft = { viewModel.movePage(selectedPage.id, -1) },
+            onMoveRight = { viewModel.movePage(selectedPage.id, 1) },
+            onDelete = { viewModel.deletePage(selectedPage.id) },
+            onDismiss = { viewModel.selectPage(null) },
+        )
+    }
+
     if (uiState.ocrText != null) {
         OcrResultBottomSheet(
             pageLabel = uiState.ocrPageLabel ?: stringResource(R.string.ocr_sheet_title),
@@ -352,11 +398,11 @@ private fun LokaScanApp(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LokaTopBar(
     hasScan: Boolean,
     isBusy: Boolean,
+    onAddPages: () -> Unit,
     onRescan: () -> Unit,
     onClearSession: () -> Unit,
 ) {
@@ -373,33 +419,37 @@ private fun LokaTopBar(
             modifier = Modifier
                 .widthIn(max = 600.dp)
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .heightIn(min = 48.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            FlowRow(
+            Text(
+                text = stringResource(R.string.app_name),
+                style = MaterialTheme.typography.headlineMedium,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = stringResource(R.string.app_name),
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.align(Alignment.CenterVertically),
-                )
-                OfflineSignaturePill(
-                    modifier = Modifier.align(Alignment.CenterVertically),
-                )
-            }
+            )
 
             if (hasScan) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(0.dp),
                 ) {
+                    IconButton(
+                        onClick = onAddPages,
+                        enabled = !isBusy,
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AddPhotoAlternate,
+                            contentDescription = stringResource(R.string.action_add_pages),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
                     IconButton(
                         onClick = onRescan,
                         enabled = !isBusy,
@@ -431,40 +481,6 @@ private fun LokaTopBar(
             thickness = 1.dp,
             color = lokaColors.hairline,
         )
-    }
-}
-
-@Composable
-private fun OfflineSignaturePill(
-    modifier: Modifier = Modifier,
-) {
-    val lokaColors = LokaTheme.colors
-
-    Surface(
-        modifier = modifier,
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, lokaColors.hairline),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(lokaColors.positive.copy(alpha = 0.8f)),
-            )
-            Text(
-                text = stringResource(R.string.status_local_offline),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
     }
 }
 
@@ -696,15 +712,16 @@ private fun PaperStackIllustration() {
 private fun ScannedDocumentWorkspace(
     uiState: ScanUiState,
     isBusy: Boolean,
-    onRunPageOcr: (Int) -> Unit,
+    onEditPage: (Long) -> Unit,
+    onRunPageOcr: (Long) -> Unit,
     onOpenSavedPdf: (Uri) -> Unit,
     onShareSavedPdf: (Uri) -> Unit,
 ) {
-    val thumbnailCache = remember(uiState.pageUris) {
-        LruCache<Uri, ImageBitmap>(THUMBNAIL_CACHE_MAX_ITEMS)
+    val thumbnailCache = remember {
+        LruCache<String, ImageBitmap>(THUMBNAIL_CACHE_MAX_ITEMS)
     }
-    val pageCountFormatted = remember(uiState.pageUris.size) {
-        String.format(Locale.US, "%02d", uiState.pageUris.size)
+    val pageCountFormatted = remember(uiState.pages.size) {
+        String.format(Locale.US, "%02d", uiState.pages.size)
     }
 
     LazyVerticalGrid(
@@ -751,15 +768,16 @@ private fun ScannedDocumentWorkspace(
         }
 
         itemsIndexed(
-            items = uiState.pageUris,
-            key = { index, uri -> "${index}_${uri}" },
-        ) { index, pageUri ->
+            items = uiState.pages,
+            key = { _, page -> page.id },
+        ) { index, page ->
             PageSheetCard(
                 pageIndex = index,
-                pageUri = pageUri,
+                page = page,
                 thumbnailCache = thumbnailCache,
                 isBusy = isBusy,
-                onReadPageText = { onRunPageOcr(index) },
+                onEditPage = { onEditPage(page.id) },
+                onReadPageText = { onRunPageOcr(page.id) },
             )
         }
     }
@@ -876,9 +894,10 @@ private fun SavedPdfConfirmationCard(
 @Composable
 private fun PageSheetCard(
     pageIndex: Int,
-    pageUri: Uri,
-    thumbnailCache: LruCache<Uri, ImageBitmap>,
+    page: ScannedPage,
+    thumbnailCache: LruCache<String, ImageBitmap>,
     isBusy: Boolean,
+    onEditPage: () -> Unit,
     onReadPageText: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -886,30 +905,36 @@ private fun PageSheetCard(
     val pageNumber = remember(pageIndex) {
         String.format(Locale.US, "%02d", pageIndex + 1)
     }
+    val cacheKey = "${page.uri}|${page.rotationDegrees}|${page.filter}"
+    var thumbnail by remember(page.id) { mutableStateOf(thumbnailCache.get(cacheKey)) }
 
-    val thumbnail by produceState<ImageBitmap?>(
-        initialValue = thumbnailCache.get(pageUri),
-        key1 = pageUri,
-        key2 = thumbnailCache,
-    ) {
-        val cached = thumbnailCache.get(pageUri)
+    LaunchedEffect(cacheKey, thumbnailCache) {
+        val cached = thumbnailCache.get(cacheKey)
         if (cached != null) {
-            value = cached
+            thumbnail = cached
         } else {
-            val decoded = loadDownsampledBitmap(
+            val decoded = loadTransformedPageBitmap(
                 context = context,
-                uri = pageUri,
+                page = page,
                 maxDimensionPx = THUMBNAIL_MAX_DIMENSION_PX,
             )
             if (decoded != null) {
-                thumbnailCache.put(pageUri, decoded)
-                value = decoded
+                thumbnailCache.put(cacheKey, decoded)
+                thumbnail = decoded
             }
         }
     }
 
+    val filterBadge = when (page.filter) {
+        PageFilter.ORIGINAL -> null
+        PageFilter.GRAYSCALE -> stringResource(R.string.filter_grayscale)
+        PageFilter.DOCUMENT_CONTRAST -> stringResource(R.string.filter_document)
+    }
+
     // Outer radius 16dp - 8dp padding = 8dp inner thumbnail radius
     Surface(
+        onClick = onEditPage,
+        enabled = !isBusy,
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, lokaColors.hairline),
@@ -933,11 +958,12 @@ private fun PageSheetCard(
                     ),
                 contentAlignment = Alignment.Center,
             ) {
-                if (thumbnail != null) {
+                val imageBitmap = thumbnail
+                if (imageBitmap != null) {
                     Image(
-                        bitmap = thumbnail!!,
+                        bitmap = imageBitmap,
                         contentDescription = stringResource(R.string.cd_page_preview, pageNumber),
-                        contentScale = ContentScale.Crop,
+                        contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
@@ -957,24 +983,412 @@ private fun PageSheetCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(
-                    text = pageNumber,
-                    style = LokaMonoTabularStyle,
-                    color = lokaColors.muted,
-                )
-                IconButton(
-                    onClick = onReadPageText,
-                    enabled = !isBusy,
-                    modifier = Modifier.size(48.dp),
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(0.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.TextSnippet,
-                        contentDescription = stringResource(R.string.action_read_page_text, pageNumber),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
+                    Text(
+                        text = pageNumber,
+                        style = LokaMonoTabularStyle,
+                        color = lokaColors.muted,
+                        maxLines = 1,
+                    )
+                    if (filterBadge != null) {
+                        Text(
+                            text = filterBadge,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = lokaColors.muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(
+                        onClick = onEditPage,
+                        enabled = !isBusy,
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Tune,
+                            contentDescription = stringResource(R.string.action_edit_page, pageNumber),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = onReadPageText,
+                        enabled = !isBusy,
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.TextSnippet,
+                            contentDescription = stringResource(R.string.action_read_page_text, pageNumber),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun PageEditorBottomSheet(
+    page: ScannedPage,
+    pageIndex: Int,
+    totalPages: Int,
+    isBusy: Boolean,
+    onSelectFilter: (PageFilter) -> Unit,
+    onRotate: () -> Unit,
+    onMoveLeft: () -> Unit,
+    onMoveRight: () -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val lokaColors = LokaTheme.colors
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val pageNumber = remember(pageIndex) {
+        String.format(Locale.US, "%02d", pageIndex + 1)
+    }
+
+    var previewBitmap by remember(page.id) { mutableStateOf<ImageBitmap?>(null) }
+
+    LaunchedEffect(page.id, page.uri, page.rotationDegrees, page.filter) {
+        val decoded = loadTransformedPageBitmap(
+            context = context,
+            page = page,
+            maxDimensionPx = EDITOR_PREVIEW_MAX_DIMENSION_PX,
+        )
+        if (decoded != null) {
+            previewBitmap = decoded
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        tonalElevation = 0.dp,
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp, bottom = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 32.dp, height = 4.dp)
+                        .clip(CircleShape)
+                        .background(lokaColors.muted.copy(alpha = 0.35f)),
+                )
+            }
+        },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FlowRow(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.editor_page_title, pageNumber),
+                            style = MaterialTheme.typography.titleLarge.withTabularFigures(),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.align(Alignment.CenterVertically),
+                        )
+                        if (page.rotationDegrees != 0) {
+                            Text(
+                                text = stringResource(R.string.editor_rotation_format, page.rotationDegrees),
+                                style = LokaMonoTabularStyle,
+                                color = lokaColors.muted,
+                                modifier = Modifier.align(Alignment.CenterVertically),
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = stringResource(R.string.action_close),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                }
+
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = lokaColors.hairline,
+                )
+
+                // Live A4 preview card
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .heightIn(min = 180.dp, max = 300.dp)
+                            .aspectRatio(A4_ASPECT_RATIO)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(lokaColors.raised)
+                            .border(
+                                width = 1.dp,
+                                color = lokaColors.hairline,
+                                shape = RoundedCornerShape(12.dp),
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val imageBitmap = previewBitmap
+                        if (imageBitmap != null) {
+                            Image(
+                                bitmap = imageBitmap,
+                                contentDescription = stringResource(R.string.cd_page_preview, pageNumber),
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.Description,
+                                contentDescription = stringResource(R.string.cd_page_preview, pageNumber),
+                                tint = lokaColors.muted,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                    }
+                }
+
+                // Filter segmented control (outer 12dp - 4dp padding = 8dp inner radius)
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.editor_filter_section),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = lokaColors.muted,
+                    )
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = lokaColors.raised,
+                        border = BorderStroke(1.dp, lokaColors.hairline),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            FilterSegmentItem(
+                                label = stringResource(R.string.filter_original),
+                                isSelected = page.filter == PageFilter.ORIGINAL,
+                                enabled = !isBusy,
+                                onClick = { onSelectFilter(PageFilter.ORIGINAL) },
+                                modifier = Modifier.weight(1f),
+                            )
+                            FilterSegmentItem(
+                                label = stringResource(R.string.filter_grayscale),
+                                isSelected = page.filter == PageFilter.GRAYSCALE,
+                                enabled = !isBusy,
+                                onClick = { onSelectFilter(PageFilter.GRAYSCALE) },
+                                modifier = Modifier.weight(1f),
+                            )
+                            FilterSegmentItem(
+                                label = stringResource(R.string.filter_document),
+                                isSelected = page.filter == PageFilter.DOCUMENT_CONTRAST,
+                                enabled = !isBusy,
+                                onClick = { onSelectFilter(PageFilter.DOCUMENT_CONTRAST) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+
+                // Action bar: Putar, Kiri, Kanan, Hapus
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    EditorActionTile(
+                        icon = Icons.Outlined.RotateRight,
+                        label = stringResource(R.string.action_rotate),
+                        enabled = !isBusy,
+                        isDestructive = false,
+                        onClick = onRotate,
+                        modifier = Modifier.weight(1f),
+                    )
+                    EditorActionTile(
+                        icon = Icons.AutoMirrored.Outlined.ArrowBack,
+                        label = stringResource(R.string.action_move_left),
+                        enabled = !isBusy && pageIndex > 0,
+                        isDestructive = false,
+                        onClick = onMoveLeft,
+                        modifier = Modifier.weight(1f),
+                    )
+                    EditorActionTile(
+                        icon = Icons.AutoMirrored.Outlined.ArrowForward,
+                        label = stringResource(R.string.action_move_right),
+                        enabled = !isBusy && pageIndex < totalPages - 1,
+                        isDestructive = false,
+                        onClick = onMoveRight,
+                        modifier = Modifier.weight(1f),
+                    )
+                    EditorActionTile(
+                        icon = Icons.Outlined.DeleteOutline,
+                        label = stringResource(R.string.action_delete),
+                        enabled = !isBusy,
+                        isDestructive = true,
+                        onClick = onDelete,
+                        modifier = Modifier.weight(1f),
                     )
                 }
             }
+
+            Button(
+                onClick = onDismiss,
+                shape = MaterialTheme.shapes.medium,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                ),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.action_done),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilterSegmentItem(
+    label: String,
+    isSelected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val lokaColors = LokaTheme.colors
+
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(8.dp),
+        color = if (isSelected) MaterialTheme.colorScheme.surface else lokaColors.raised,
+        contentColor = if (isSelected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        border = if (isSelected) BorderStroke(1.dp, lokaColors.hairline) else null,
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .semantics { selected = isSelected },
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+@Composable
+private fun EditorActionTile(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean,
+    isDestructive: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val lokaColors = LokaTheme.colors
+    val contentTint = when {
+        !enabled -> lokaColors.muted.copy(alpha = 0.45f)
+        isDestructive -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface,
+        contentColor = contentTint,
+        border = BorderStroke(1.dp, lokaColors.hairline),
+        modifier = modifier.heightIn(min = 56.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = contentTint,
+                modifier = Modifier.size(20.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = contentTint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+            )
         }
     }
 }
@@ -1436,35 +1850,18 @@ private fun sharePdfExternally(
     }
 }
 
-private suspend fun loadDownsampledBitmap(
+private suspend fun loadTransformedPageBitmap(
     context: Context,
-    uri: Uri,
+    page: ScannedPage,
     maxDimensionPx: Int,
 ): ImageBitmap? = withContext(Dispatchers.IO) {
     runCatching {
-        val resolver = context.contentResolver
-        val boundsOptions = BitmapFactory.Options().apply {
-            inJustDecodeBounds = true
-        }
-        resolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, boundsOptions)
-        }
-        val rawWidth = boundsOptions.outWidth
-        val rawHeight = boundsOptions.outHeight
-        if (rawWidth <= 0 || rawHeight <= 0) return@runCatching null
-
-        var sampleSize = 1
-        val longestEdge = maxOf(rawWidth, rawHeight)
-        while (longestEdge / (sampleSize * 2) >= maxDimensionPx) {
-            sampleSize *= 2
-        }
-
-        val decodeOptions = BitmapFactory.Options().apply {
-            inSampleSize = sampleSize
-            inPreferredConfig = Bitmap.Config.RGB_565
-        }
-        resolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, decodeOptions)?.asImageBitmap()
-        }
+        PageImageProcessor.decodeTransformedBitmap(
+            context = context,
+            uri = page.uri,
+            rotationDegrees = page.rotationDegrees,
+            filter = page.filter,
+            maxDimensionPx = maxDimensionPx,
+        )?.asImageBitmap()
     }.getOrNull()
 }

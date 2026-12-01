@@ -1,16 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">LokaScan</string>
-    <string name="status_local_offline">Lokal · Offline</string>
 
     <string name="empty_title">Belum ada lembar scan</string>
     <string name="empty_subtitle">Foto dokumen untuk menyusun PDF lokal atau menyalin teks tanpa koneksi internet</string>
 
     <string name="action_scan_document">Scan dokumen</string>
+    <string name="action_add_pages">Tambah halaman</string>
     <string name="action_rescan">Scan ulang</string>
     <string name="action_clear_session">Bersihkan</string>
     <string name="action_save_pdf">Simpan PDF</string>
     <string name="action_read_text">Baca teks</string>
+    <string name="action_edit_page">Atur halaman %1$s</string>
     <string name="action_read_page_text">Baca teks halaman %1$s</string>
     <string name="action_open_pdf">Buka PDF</string>
     <string name="action_share_pdf">Bagikan</string>
@@ -18,12 +19,24 @@
     <string name="action_copied">Tersalin</string>
     <string name="action_cancel">Batal</string>
     <string name="action_save">Simpan</string>
+    <string name="action_done">Selesai</string>
     <string name="action_close">Tutup</string>
     <string name="action_dismiss_message">Tutup pesan</string>
+    <string name="action_rotate">Putar</string>
+    <string name="action_move_left">Kiri</string>
+    <string name="action_move_right">Kanan</string>
+    <string name="action_delete">Hapus</string>
 
     <string name="page_count_format">%1$s halaman</string>
-    <string name="workspace_subtitle_ready">Siap disimpan ke Downloads atau dibaca teksnya</string>
+    <string name="workspace_subtitle_ready">Ketuk halaman untuk atur filter atau putar, lalu simpan PDF</string>
     <string name="saved_banner_title">Tersimpan di Downloads</string>
+
+    <string name="editor_page_title">Halaman %1$s</string>
+    <string name="editor_rotation_format">%1$d°</string>
+    <string name="editor_filter_section">Filter</string>
+    <string name="filter_original">Asli</string>
+    <string name="filter_grayscale">Abu-abu</string>
+    <string name="filter_document">Dokumen</string>
 
     <string name="save_dialog_title">Simpan sebagai PDF</string>
     <string name="save_dialog_label">Nama berkas</string>

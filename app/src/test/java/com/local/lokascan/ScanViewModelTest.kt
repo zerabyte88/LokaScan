@@ -1,5 +1,6 @@
 package com.local.lokascan
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -70,5 +71,55 @@ class ScanViewModelTest {
             "--- Halaman 1 ---\nIsi awal\n\n--- Halaman 3 ---\nIsi akhir",
             formatted,
         )
+    }
+
+    @Test
+    fun normalizeRotation_mapsArbitraryAnglesToQuarterTurns() {
+        assertEquals(0, PageImageProcessor.normalizeRotation(0))
+        assertEquals(90, PageImageProcessor.normalizeRotation(90))
+        assertEquals(180, PageImageProcessor.normalizeRotation(180))
+        assertEquals(270, PageImageProcessor.normalizeRotation(270))
+        assertEquals(0, PageImageProcessor.normalizeRotation(360))
+        assertEquals(90, PageImageProcessor.normalizeRotation(450))
+        assertEquals(270, PageImageProcessor.normalizeRotation(-90))
+        assertEquals(180, PageImageProcessor.normalizeRotation(-180))
+        assertEquals(90, PageImageProcessor.normalizeRotation(-270))
+        assertEquals(0, PageImageProcessor.normalizeRotation(-360))
+    }
+
+    @Test
+    fun calculateFitRect_centersSquareInsidePortraitA4WithMargin() {
+        val rect = PageImageProcessor.calculateFitRect(
+            srcWidth = 1000,
+            srcHeight = 1000,
+            dstWidth = 1240,
+            dstHeight = 1754,
+            margin = 36,
+        )
+        assertArrayEquals(intArrayOf(36, 293, 1204, 1461), rect)
+    }
+
+    @Test
+    fun calculateFitRect_centersTallSourceInsideSquareBounds() {
+        val rect = PageImageProcessor.calculateFitRect(
+            srcWidth = 500,
+            srcHeight = 2000,
+            dstWidth = 1000,
+            dstHeight = 1000,
+            margin = 50,
+        )
+        assertArrayEquals(intArrayOf(387, 50, 612, 950), rect)
+    }
+
+    @Test
+    fun calculateFitRect_handlesInvalidSourceDimensionsSafely() {
+        val rect = PageImageProcessor.calculateFitRect(
+            srcWidth = 0,
+            srcHeight = -10,
+            dstWidth = 1000,
+            dstHeight = 800,
+            margin = 40,
+        )
+        assertArrayEquals(intArrayOf(40, 40, 960, 760), rect)
     }
 }
