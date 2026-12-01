@@ -381,7 +381,6 @@ private fun LokaTopBar(
                 modifier = Modifier.weight(1f),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = stringResource(R.string.app_name),
@@ -389,8 +388,11 @@ private fun LokaTopBar(
                     color = MaterialTheme.colorScheme.onBackground,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.align(Alignment.CenterVertically),
                 )
-                OfflineSignaturePill()
+                OfflineSignaturePill(
+                    modifier = Modifier.align(Alignment.CenterVertically),
+                )
             }
 
             if (hasScan) {
@@ -433,10 +435,13 @@ private fun LokaTopBar(
 }
 
 @Composable
-private fun OfflineSignaturePill() {
+private fun OfflineSignaturePill(
+    modifier: Modifier = Modifier,
+) {
     val lokaColors = LokaTheme.colors
 
     Surface(
+        modifier = modifier,
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, lokaColors.hairline),
