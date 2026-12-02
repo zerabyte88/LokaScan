@@ -10,7 +10,7 @@ internal data class LicenseEntry(
 internal val APP_LICENSES: List<LicenseEntry> = listOf(
     LicenseEntry(
         name = "LokaScan",
-        artifacts = "com.local.lokascan",
+        artifacts = "github.com/zerabyte88/LokaScan",
         licenseType = "MIT License",
         text = """
 LokaScan

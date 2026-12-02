@@ -2,8 +2,8 @@
 <resources>
     <string name="app_name">LokaScan</string>
 
-    <string name="empty_title">Belum ada lembar scan</string>
-    <string name="empty_subtitle">Foto dokumen untuk menyusun PDF lokal atau menyalin teks tanpa koneksi internet</string>
+    <string name="empty_title">Pindai Dokumen</string>
+    <string name="empty_subtitle">Susun halaman jadi PDF atau ambil teksnya dengan cepat.</string>
 
     <string name="action_scan_document">Scan dokumen</string>
     <string name="action_add_pages">Tambah halaman</string>
@@ -28,10 +28,24 @@
     <string name="action_move_left">Kiri</string>
     <string name="action_move_right">Kanan</string>
     <string name="action_delete">Hapus</string>
+    <string name="action_apply_filter_all">Terapkan ke semua</string>
 
     <string name="page_count_format">%1$s halaman</string>
     <string name="workspace_subtitle_ready">Ketuk halaman untuk edit, tahan dan geser untuk ubah urutan</string>
-    <string name="saved_banner_title">Tersimpan di Downloads</string>
+    <string name="saved_banner_title">Tersimpan di %1$s</string>
+
+    <string name="confirm_add_pages_title">Tambah halaman?</string>
+    <string name="confirm_add_pages_message">Buka pemindai untuk menambah halaman baru ke sesi %1$d halaman ini?</string>
+    <string name="confirm_add_pages_action">Tambah</string>
+    <string name="confirm_rescan_title">Scan ulang dari awal?</string>
+    <string name="confirm_rescan_message">Semua %1$d halaman saat ini dan perubahannya akan diganti dengan hasil pindai baru.</string>
+    <string name="confirm_rescan_action">Scan ulang</string>
+    <string name="confirm_clear_title">Bersihkan semua halaman?</string>
+    <string name="confirm_clear_message">Sesi dengan %1$d halaman ini akan dihapus dari layar kerja. PDF yang sudah tersimpan tetap aman.</string>
+    <string name="confirm_clear_action">Bersihkan</string>
+    <string name="confirm_leave_title">Keluar dari sesi ini?</string>
+    <string name="confirm_leave_message">Ada %1$d halaman yang belum disimpan sebagai PDF. Jika kembali ke beranda, sesi ini akan dibersihkan.</string>
+    <string name="confirm_leave_action">Keluar</string>
 
     <string name="editor_page_title">Halaman %1$s</string>
     <string name="editor_rotation_format">%1$d°</string>
@@ -45,8 +59,13 @@
 
     <string name="save_dialog_title">Simpan sebagai PDF</string>
     <string name="save_dialog_label">Nama berkas</string>
-    <string name="save_dialog_helper">Berkas disimpan ke folder Downloads sebagai PDF lokal</string>
+    <string name="save_dialog_helper">Berkas disimpan ke %1$s sebagai PDF lokal</string>
     <string name="save_dialog_suffix">.pdf</string>
+    <string name="save_dialog_quality_section">Kualitas PDF</string>
+    <string name="pdf_quality_standard_title">Standar</string>
+    <string name="pdf_quality_standard_desc">Tajam dan jernih untuk cetak atau arsip</string>
+    <string name="pdf_quality_compact_title">Ringkas</string>
+    <string name="pdf_quality_compact_desc">Ukuran berkas lebih kecil, cepat dibagikan</string>
 
     <string name="ocr_sheet_title">Teks hasil baca</string>
     <string name="ocr_char_count_format">%1$s karakter</string>
@@ -55,7 +74,7 @@
     <string name="ocr_copied_notice">Teks disalin ke papan klip</string>
     <string name="ocr_clipboard_label">Teks LokaScan</string>
 
-    <string name="status_saving_pdf">Menyimpan PDF ke Downloads</string>
+    <string name="status_saving_pdf">Menyimpan PDF…</string>
     <string name="status_running_ocr">Membaca teks secara lokal</string>
 
     <string name="cd_page_preview">Pratinjau halaman %1$s</string>
@@ -72,6 +91,19 @@
     <string name="settings_section_general">Umum</string>
     <string name="settings_language_title">Bahasa</string>
     <string name="settings_language_dialog_title">Pilih bahasa</string>
+    <string name="settings_theme_title">Tema</string>
+    <string name="settings_theme_dialog_title">Pilih tema</string>
+    <string name="theme_auto">Otomatis</string>
+    <string name="theme_light">Terang</string>
+    <string name="theme_dark">Gelap</string>
+    <string name="theme_deep_dark">Hitam Pekat</string>
+    <string name="settings_save_location_title">Lokasi simpan PDF</string>
+    <string name="settings_save_location_dialog_title">Pilih lokasi simpan</string>
+    <string name="save_location_default_title">Documents/LokaScan</string>
+    <string name="save_location_default_desc">Folder bawaan di penyimpanan internal</string>
+    <string name="save_location_custom_title">Folder pilihan</string>
+    <string name="save_location_custom_desc_empty">Pilih folder lain di penyimpanan perangkat</string>
+    <string name="save_location_custom_desc_selected">Aktif: %1$s</string>
     <string name="settings_about_title">Tentang aplikasi</string>
     <string name="settings_app_version">Versi aplikasi</string>
     <string name="settings_version_format">v%1$s</string>

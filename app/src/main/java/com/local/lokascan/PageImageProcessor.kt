@@ -19,11 +19,17 @@ import java.io.OutputStream
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-object PageImageProcessor {
-    private const val A4_SHORT_SIDE_PX = 1240
-    private const val A4_LONG_SIDE_PX = 1754
-    private const val PDF_PAGE_MARGIN_PX = 36
+enum class PdfQuality(
+    val shortSidePx: Int,
+    val longSidePx: Int,
+    val marginPx: Int,
+    val preferRgb565: Boolean,
+) {
+    STANDARD(shortSidePx = 1240, longSidePx = 1754, marginPx = 36, preferRgb565 = false),
+    COMPACT(shortSidePx = 827, longSidePx = 1169, marginPx = 24, preferRgb565 = true),
+}
 
+object PageImageProcessor {
     fun normalizeRotation(degrees: Int): Int {
         val normalized = ((degrees % 360) + 360) % 360
         return ((normalized + 45) / 90 * 90) % 360
@@ -59,12 +65,37 @@ object PageImageProcessor {
         return intArrayOf(left, top, left + drawnWidth, top + drawnHeight)
     }
 
+    fun filterColorMatrixValues(filter: PageFilter): FloatArray? = when (filter) {
+        PageFilter.ORIGINAL -> null
+        PageFilter.COLOR_ENHANCE -> concatColorMatrices(
+            post = contrastMatrixValues(scale = 1.22f, brightnessOffset = 12f),
+            base = saturationMatrixValues(1.12f),
+        )
+        PageFilter.GRAYSCALE -> concatColorMatrices(
+            post = contrastMatrixValues(scale = 1.08f, brightnessOffset = -4f),
+            base = saturationMatrixValues(0f),
+        )
+        PageFilter.DOCUMENT_CONTRAST -> concatColorMatrices(
+            post = contrastMatrixValues(scale = 1.45f, brightnessOffset = -32f),
+            base = saturationMatrixValues(0f),
+        )
+        PageFilter.BLACK_AND_WHITE -> concatColorMatrices(
+            post = contrastMatrixValues(scale = 2.4f, brightnessOffset = -145f),
+            base = saturationMatrixValues(0f),
+        )
+        PageFilter.WARM_PAPER -> concatColorMatrices(
+            post = rgbScaleMatrixValues(red = 1.04f, green = 1.0f, blue = 0.92f),
+            base = contrastMatrixValues(scale = 1.10f, brightnessOffset = 4f),
+        )
+    }
+
     fun decodeTransformedBitmap(
         context: Context,
         uri: Uri,
         rotationDegrees: Int,
         filter: PageFilter,
         maxDimensionPx: Int,
+        preferRgb565: Boolean = false,
     ): Bitmap? {
         val boundsOptions = BitmapFactory.Options().apply {
             inJustDecodeBounds = true
@@ -79,9 +110,10 @@ object PageImageProcessor {
         if (srcWidth <= 0 || srcHeight <= 0) return null
 
         val safeMaxDim = maxDimensionPx.coerceAtLeast(1)
+        val bitmapConfig = if (preferRgb565) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
         val decodeOptions = BitmapFactory.Options().apply {
             inSampleSize = calculateInSampleSize(srcWidth, srcHeight, safeMaxDim)
-            inPreferredConfig = Bitmap.Config.ARGB_8888
+            inPreferredConfig = bitmapConfig
         }
 
         val decodeStream = openUriInputStream(context, uri) ?: return null
@@ -127,7 +159,7 @@ object PageImageProcessor {
                 val filtered = Bitmap.createBitmap(
                     current.width,
                     current.height,
-                    Bitmap.Config.ARGB_8888,
+                    bitmapConfig,
                 )
                 val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
                     colorFilter = ColorMatrixColorFilter(colorMatrix)
@@ -150,6 +182,7 @@ object PageImageProcessor {
         context: Context,
         pages: List<ScannedPage>,
         outputStream: OutputStream,
+        quality: PdfQuality = PdfQuality.STANDARD,
     ) {
         if (pages.isEmpty()) {
             throw IOException("Tidak ada halaman untuk dibuat PDF")
@@ -164,13 +197,14 @@ object PageImageProcessor {
                     uri = page.uri,
                     rotationDegrees = page.rotationDegrees,
                     filter = page.filter,
-                    maxDimensionPx = A4_LONG_SIDE_PX,
+                    maxDimensionPx = quality.longSidePx,
+                    preferRgb565 = quality.preferRgb565,
                 ) ?: throw IOException("Gagal membaca gambar halaman ${index + 1}")
 
                 try {
                     val isLandscape = bitmap.width > bitmap.height
-                    val pageWidth = if (isLandscape) A4_LONG_SIDE_PX else A4_SHORT_SIDE_PX
-                    val pageHeight = if (isLandscape) A4_SHORT_SIDE_PX else A4_LONG_SIDE_PX
+                    val pageWidth = if (isLandscape) quality.longSidePx else quality.shortSidePx
+                    val pageHeight = if (isLandscape) quality.shortSidePx else quality.longSidePx
 
                     val pageInfo = PdfDocument.PageInfo.Builder(
                         pageWidth,
@@ -185,7 +219,7 @@ object PageImageProcessor {
                         srcHeight = bitmap.height,
                         dstWidth = pageWidth,
                         dstHeight = pageHeight,
-                        margin = PDF_PAGE_MARGIN_PX,
+                        margin = quality.marginPx,
                     )
                     val dstRect = Rect(fit[0], fit[1], fit[2], fit[3])
                     pdfPage.canvas.drawBitmap(bitmap, null, dstRect, drawPaint)
@@ -228,44 +262,56 @@ object PageImageProcessor {
         return inSampleSize
     }
 
-    private fun buildFilterMatrix(filter: PageFilter): ColorMatrix? = when (filter) {
-        PageFilter.ORIGINAL -> null
-        PageFilter.COLOR_ENHANCE -> ColorMatrix().apply {
-            setSaturation(1.12f)
-            postConcat(contrastMatrix(scale = 1.22f, brightnessOffset = 12f))
-        }
-        PageFilter.GRAYSCALE -> ColorMatrix().apply {
-            setSaturation(0f)
-            postConcat(contrastMatrix(scale = 1.08f, brightnessOffset = -4f))
-        }
-        PageFilter.DOCUMENT_CONTRAST -> ColorMatrix().apply {
-            setSaturation(0f)
-            postConcat(contrastMatrix(scale = 1.45f, brightnessOffset = -32f))
-        }
-        PageFilter.BLACK_AND_WHITE -> ColorMatrix().apply {
-            setSaturation(0f)
-            postConcat(contrastMatrix(scale = 2.4f, brightnessOffset = -145f))
-        }
-        PageFilter.WARM_PAPER -> contrastMatrix(scale = 1.10f, brightnessOffset = 4f).apply {
-            postConcat(rgbScaleMatrix(red = 1.04f, green = 1.0f, blue = 0.92f))
-        }
+    private fun buildFilterMatrix(filter: PageFilter): ColorMatrix? =
+        filterColorMatrixValues(filter)?.let(::ColorMatrix)
+
+    private fun saturationMatrixValues(sat: Float): FloatArray {
+        val invSat = 1f - sat
+        val r = 0.213f * invSat
+        val g = 0.715f * invSat
+        val b = 0.072f * invSat
+        return floatArrayOf(
+            r + sat, g, b, 0f, 0f,
+            r, g + sat, b, 0f, 0f,
+            r, g, b + sat, 0f, 0f,
+            0f, 0f, 0f, 1f, 0f,
+        )
     }
 
-    private fun contrastMatrix(scale: Float, brightnessOffset: Float): ColorMatrix = ColorMatrix(
+    private fun contrastMatrixValues(scale: Float, brightnessOffset: Float): FloatArray =
         floatArrayOf(
             scale, 0f, 0f, 0f, brightnessOffset,
             0f, scale, 0f, 0f, brightnessOffset,
             0f, 0f, scale, 0f, brightnessOffset,
             0f, 0f, 0f, 1f, 0f,
-        ),
-    )
+        )
 
-    private fun rgbScaleMatrix(red: Float, green: Float, blue: Float): ColorMatrix = ColorMatrix(
+    private fun rgbScaleMatrixValues(red: Float, green: Float, blue: Float): FloatArray =
         floatArrayOf(
             red, 0f, 0f, 0f, 0f,
             0f, green, 0f, 0f, 0f,
             0f, 0f, blue, 0f, 0f,
             0f, 0f, 0f, 1f, 0f,
-        ),
-    )
+        )
+
+    private fun concatColorMatrices(post: FloatArray, base: FloatArray): FloatArray {
+        val result = FloatArray(20)
+        for (row in 0 until 4) {
+            val rowOffset = row * 5
+            for (col in 0 until 4) {
+                result[rowOffset + col] =
+                    post[rowOffset + 0] * base[0 + col] +
+                    post[rowOffset + 1] * base[5 + col] +
+                    post[rowOffset + 2] * base[10 + col] +
+                    post[rowOffset + 3] * base[15 + col]
+            }
+            result[rowOffset + 4] =
+                post[rowOffset + 0] * base[4] +
+                post[rowOffset + 1] * base[9] +
+                post[rowOffset + 2] * base[14] +
+                post[rowOffset + 3] * base[19] +
+                post[rowOffset + 4]
+        }
+        return result
+    }
 }

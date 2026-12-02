@@ -18,6 +18,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.local.lokascan.AppThemeMode
 
 // Warm Light ramp (paper and ink)
 private val WarmLightBackground = Color(0xFFF7F4EE)
@@ -51,6 +52,11 @@ private val WarmDarkNegative = Color(0xFFE5484D)
 private val WarmDarkErrorContainer = Color(0xFF381C1D)
 private val WarmDarkOnErrorContainer = Color(0xFFF9C6C8)
 
+// Deep Dark ramp (pure black AMOLED)
+private val DeepDarkBackground = Color(0xFF000000)
+private val DeepDarkCard = Color(0xFF0A0A0A)
+private val DeepDarkRaised = Color(0xFF141414)
+
 val LokaScanEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
 @Immutable
@@ -72,6 +78,13 @@ private val DarkLokaExtendedColors = LokaExtendedColors(
     raised = WarmDarkRaised,
     muted = WarmDarkMuted,
     hairline = WarmDarkText.copy(alpha = 0.08f),
+    positive = WarmDarkPositive,
+)
+
+private val DeepDarkLokaExtendedColors = LokaExtendedColors(
+    raised = DeepDarkRaised,
+    muted = WarmDarkMuted,
+    hairline = Color.White.copy(alpha = 0.10f),
     positive = WarmDarkPositive,
 )
 
@@ -134,6 +147,39 @@ private val LokaDarkColorScheme = darkColorScheme(
     surfaceContainerHighest = WarmDarkRaised,
     outline = WarmDarkText.copy(alpha = 0.16f),
     outlineVariant = WarmDarkText.copy(alpha = 0.08f),
+    error = WarmDarkNegative,
+    onError = WarmDarkOnAccent,
+    errorContainer = WarmDarkErrorContainer,
+    onErrorContainer = WarmDarkOnErrorContainer,
+    inverseSurface = WarmLightCard,
+    inverseOnSurface = WarmLightText,
+    inversePrimary = WarmLightAccent,
+)
+
+private val LokaDeepDarkColorScheme = darkColorScheme(
+    primary = WarmDarkAccent,
+    onPrimary = WarmDarkOnAccent,
+    primaryContainer = WarmDarkAccentContainer,
+    onPrimaryContainer = WarmDarkOnAccentContainer,
+    secondary = WarmDarkSecondary,
+    onSecondary = DeepDarkBackground,
+    secondaryContainer = DeepDarkRaised,
+    onSecondaryContainer = WarmDarkText,
+    tertiary = WarmDarkAccent,
+    onTertiary = WarmDarkOnAccent,
+    background = DeepDarkBackground,
+    onBackground = WarmDarkText,
+    surface = DeepDarkCard,
+    onSurface = WarmDarkText,
+    surfaceVariant = DeepDarkRaised,
+    onSurfaceVariant = WarmDarkSecondary,
+    surfaceContainerLowest = DeepDarkBackground,
+    surfaceContainerLow = DeepDarkCard,
+    surfaceContainer = DeepDarkCard,
+    surfaceContainerHigh = DeepDarkRaised,
+    surfaceContainerHighest = DeepDarkRaised,
+    outline = Color.White.copy(alpha = 0.18f),
+    outlineVariant = Color.White.copy(alpha = 0.10f),
     error = WarmDarkNegative,
     onError = WarmDarkOnAccent,
     errorContainer = WarmDarkErrorContainer,
@@ -248,13 +294,36 @@ object LokaTheme {
         get() = LocalLokaColors.current
 }
 
+fun resolveIsDarkTheme(
+    themeMode: AppThemeMode,
+    isSystemDark: Boolean,
+): Boolean = when (themeMode) {
+    AppThemeMode.AUTO -> isSystemDark
+    AppThemeMode.LIGHT -> false
+    AppThemeMode.DARK,
+    AppThemeMode.DEEP_DARK,
+    -> true
+}
+
 @Composable
 fun LokaScanTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    themeMode: AppThemeMode = AppThemeMode.AUTO,
     content: @Composable () -> Unit,
 ) {
-    val colorScheme = if (darkTheme) LokaDarkColorScheme else LokaLightColorScheme
-    val extendedColors = if (darkTheme) DarkLokaExtendedColors else LightLokaExtendedColors
+    val isDark = resolveIsDarkTheme(
+        themeMode = themeMode,
+        isSystemDark = isSystemInDarkTheme(),
+    )
+    val colorScheme = when {
+        themeMode == AppThemeMode.DEEP_DARK -> LokaDeepDarkColorScheme
+        isDark -> LokaDarkColorScheme
+        else -> LokaLightColorScheme
+    }
+    val extendedColors = when {
+        themeMode == AppThemeMode.DEEP_DARK -> DeepDarkLokaExtendedColors
+        isDark -> DarkLokaExtendedColors
+        else -> LightLokaExtendedColors
+    }
 
     CompositionLocalProvider(LocalLokaColors provides extendedColors) {
         MaterialTheme(

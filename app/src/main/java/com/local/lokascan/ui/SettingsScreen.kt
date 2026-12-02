@@ -5,7 +5,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.provider.DocumentsContract
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -45,6 +48,8 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.AlertDialog
@@ -64,6 +69,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -74,7 +80,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.local.lokascan.AppLanguage
+import com.local.lokascan.AppThemeMode
+import com.local.lokascan.PdfSaveLocation
 import com.local.lokascan.R
+import com.local.lokascan.displayLabel
+import com.local.lokascan.formatTreeDocumentLabel
 import com.local.lokascan.ui.theme.LokaMonoTabularStyle
 import com.local.lokascan.ui.theme.LokaScanEasing
 import com.local.lokascan.ui.theme.LokaTheme
@@ -98,12 +108,37 @@ fun SettingsScreen(
     activity: Activity,
     currentLanguage: AppLanguage,
     onSelectLanguage: (AppLanguage) -> Unit,
+    currentThemeMode: AppThemeMode,
+    onSelectThemeMode: (AppThemeMode) -> Unit,
+    currentSaveLocation: PdfSaveLocation,
+    onSelectDefaultSaveLocation: () -> Unit,
+    onSelectCustomSaveLocation: (Uri, String) -> Unit,
     onBack: () -> Unit,
 ) {
     val lokaColors = LokaTheme.colors
     val versionInfo = remember(activity) { resolveAppVersionInfo(activity) }
     var showLanguageDialog by remember { mutableStateOf(false) }
+    var showThemeDialog by remember { mutableStateOf(false) }
+    var showSaveLocationDialog by remember { mutableStateOf(false) }
     var route by remember { mutableStateOf<SettingsRoute>(SettingsRoute.Root) }
+
+    val folderPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree(),
+    ) { treeUri ->
+        if (treeUri != null) {
+            runCatching {
+                activity.contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+            }
+            val label = formatTreeDocumentLabel(
+                runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull(),
+            )
+            onSelectCustomSaveLocation(treeUri, label)
+            showSaveLocationDialog = false
+        }
+    }
 
     BackHandler(enabled = route != SettingsRoute.Root) {
         route = when (route) {
@@ -163,6 +198,14 @@ fun SettingsScreen(
                                     currentLanguage = currentLanguage,
                                     onClick = { showLanguageDialog = true },
                                 )
+                                ThemeSettingCard(
+                                    currentThemeMode = currentThemeMode,
+                                    onClick = { showThemeDialog = true },
+                                )
+                                SaveLocationSettingCard(
+                                    currentSaveLocation = currentSaveLocation,
+                                    onClick = { showSaveLocationDialog = true },
+                                )
                             }
 
                             AboutDeveloperCard(
@@ -205,6 +248,31 @@ fun SettingsScreen(
                 onSelectLanguage(selected)
             },
             onDismiss = { showLanguageDialog = false },
+        )
+    }
+
+    if (showThemeDialog) {
+        ThemePickerDialog(
+            currentThemeMode = currentThemeMode,
+            onSelect = { selected ->
+                showThemeDialog = false
+                onSelectThemeMode(selected)
+            },
+            onDismiss = { showThemeDialog = false },
+        )
+    }
+
+    if (showSaveLocationDialog) {
+        SaveLocationDialog(
+            currentSaveLocation = currentSaveLocation,
+            onSelectDefault = {
+                showSaveLocationDialog = false
+                onSelectDefaultSaveLocation()
+            },
+            onPickCustomFolder = {
+                runCatching { folderPickerLauncher.launch(null) }
+            },
+            onDismiss = { showSaveLocationDialog = false },
         )
     }
 }
@@ -264,6 +332,47 @@ private fun LanguageSettingCard(
     currentLanguage: AppLanguage,
     onClick: () -> Unit,
 ) {
+    GeneralSettingCard(
+        icon = Icons.Outlined.Translate,
+        title = stringResource(R.string.settings_language_title),
+        value = currentLanguage.nativeName,
+        onClick = onClick,
+    )
+}
+
+@Composable
+private fun ThemeSettingCard(
+    currentThemeMode: AppThemeMode,
+    onClick: () -> Unit,
+) {
+    GeneralSettingCard(
+        icon = Icons.Outlined.DarkMode,
+        title = stringResource(R.string.settings_theme_title),
+        value = themeModeLabel(currentThemeMode),
+        onClick = onClick,
+    )
+}
+
+@Composable
+private fun SaveLocationSettingCard(
+    currentSaveLocation: PdfSaveLocation,
+    onClick: () -> Unit,
+) {
+    GeneralSettingCard(
+        icon = Icons.Outlined.Folder,
+        title = stringResource(R.string.settings_save_location_title),
+        value = currentSaveLocation.displayLabel(),
+        onClick = onClick,
+    )
+}
+
+@Composable
+private fun GeneralSettingCard(
+    icon: ImageVector,
+    title: String,
+    value: String,
+    onClick: () -> Unit,
+) {
     val lokaColors = LokaTheme.colors
 
     Surface(
@@ -294,7 +403,7 @@ private fun LanguageSettingCard(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.Translate,
+                    imageVector = icon,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp),
@@ -306,14 +415,14 @@ private fun LanguageSettingCard(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    text = stringResource(R.string.settings_language_title),
+                    text = title,
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = currentLanguage.nativeName,
+                    text = value,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
                     maxLines = 1,
@@ -329,6 +438,14 @@ private fun LanguageSettingCard(
             )
         }
     }
+}
+
+@Composable
+private fun themeModeLabel(themeMode: AppThemeMode): String = when (themeMode) {
+    AppThemeMode.AUTO -> stringResource(R.string.theme_auto)
+    AppThemeMode.LIGHT -> stringResource(R.string.theme_light)
+    AppThemeMode.DARK -> stringResource(R.string.theme_dark)
+    AppThemeMode.DEEP_DARK -> stringResource(R.string.theme_deep_dark)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -841,6 +958,264 @@ private fun LanguagePickerDialog(
     )
 }
 
+@Composable
+private fun ThemePickerDialog(
+    currentThemeMode: AppThemeMode,
+    onSelect: (AppThemeMode) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val lokaColors = LokaTheme.colors
+    val themeModes = remember {
+        listOf(
+            AppThemeMode.AUTO,
+            AppThemeMode.LIGHT,
+            AppThemeMode.DARK,
+            AppThemeMode.DEEP_DARK,
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(20.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        title = {
+            Text(
+                text = stringResource(R.string.settings_theme_dialog_title),
+                style = MaterialTheme.typography.titleLarge,
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                themeModes.forEach { mode ->
+                    val isSelected = mode == currentThemeMode
+                    Surface(
+                        onClick = { onSelect(mode) },
+                        shape = MaterialTheme.shapes.medium,
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            lokaColors.raised
+                        },
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                            } else {
+                                lokaColors.hairline
+                            },
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .semantics { selected = isSelected },
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = themeModeLabel(mode),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (isSelected) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Icon(
+                                    imageVector = Icons.Outlined.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.action_close),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+    )
+}
+
+@Composable
+private fun SaveLocationDialog(
+    currentSaveLocation: PdfSaveLocation,
+    onSelectDefault: () -> Unit,
+    onPickCustomFolder: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val isDefaultSelected = currentSaveLocation is PdfSaveLocation.DefaultDocuments
+    val isCustomSelected = currentSaveLocation is PdfSaveLocation.CustomFolder
+    val customDesc = if (currentSaveLocation is PdfSaveLocation.CustomFolder) {
+        stringResource(
+            R.string.save_location_custom_desc_selected,
+            currentSaveLocation.displayLabel(),
+        )
+    } else {
+        stringResource(R.string.save_location_custom_desc_empty)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(20.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        title = {
+            Text(
+                text = stringResource(R.string.settings_save_location_dialog_title),
+                style = MaterialTheme.typography.titleLarge,
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                SaveLocationOptionCard(
+                    title = stringResource(R.string.save_location_default_title),
+                    description = stringResource(R.string.save_location_default_desc),
+                    isSelected = isDefaultSelected,
+                    trailingChevronWhenUnselected = false,
+                    onClick = onSelectDefault,
+                )
+                SaveLocationOptionCard(
+                    title = stringResource(R.string.save_location_custom_title),
+                    description = customDesc,
+                    isSelected = isCustomSelected,
+                    trailingChevronWhenUnselected = true,
+                    onClick = onPickCustomFolder,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.action_close),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+    )
+}
+
+@Composable
+private fun SaveLocationOptionCard(
+    title: String,
+    description: String,
+    isSelected: Boolean,
+    trailingChevronWhenUnselected: Boolean,
+    onClick: () -> Unit,
+) {
+    val lokaColors = LokaTheme.colors
+
+    Surface(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.medium,
+        color = if (isSelected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            lokaColors.raised
+        },
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isSelected) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+            } else {
+                lokaColors.hairline
+            },
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .semantics { selected = isSelected },
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                    } else {
+                        lokaColors.muted
+                    },
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (isSelected) {
+                Spacer(modifier = Modifier.width(8.dp))
+                Icon(
+                    imageVector = Icons.Outlined.Check,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+            } else if (trailingChevronWhenUnselected) {
+                Spacer(modifier = Modifier.width(8.dp))
+                Icon(
+                    imageVector = Icons.Outlined.ChevronRight,
+                    contentDescription = null,
+                    tint = lokaColors.muted,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
+}
+
 private fun resolveAppVersionInfo(activity: Activity): AppVersionInfo = runCatching {
     val pm = activity.packageManager
     val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -850,12 +1225,12 @@ private fun resolveAppVersionInfo(activity: Activity): AppVersionInfo = runCatch
         pm.getPackageInfo(activity.packageName, 0)
     }
     AppVersionInfo(
-        versionName = info.versionName ?: "1.2.1",
+        versionName = info.versionName ?: "1.3.0",
         versionCode = info.longVersionCode,
     )
 }.getOrDefault(
     AppVersionInfo(
-        versionName = "1.2.1",
-        versionCode = 4L,
+        versionName = "1.3.0",
+        versionCode = 5L,
     ),
 )

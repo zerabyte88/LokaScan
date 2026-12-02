@@ -163,7 +163,8 @@ jobs:
             app/build/outputs/apk/release/${{ steps.package_release.outputs.apk_name }}.sha256
           generate_release_notes: true
           draft: false
-          prerelease: false
+          prerelease: true
+          make_latest: "false"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

@@ -3,60 +3,62 @@
 
   # LokaScan
 
-  **Offline Android document scanner with local page editor, atomic MediaStore PDF export, and bundled on-device Latin OCR without internet permission.**
+  **Offline Android document scanner for creating PDFs and copying text without internet access.**
 
-  [![Version](https://img.shields.io/badge/Version-v1.2.1-2F5D50.svg?style=flat-square)](https://github.com/zerabyte88/LokaScan/releases)
+  [![Version](https://img.shields.io/badge/Version-v1.3.0-2F5D50.svg?style=flat-square)](https://github.com/zerabyte88/LokaScan/releases)
   [![Platform](https://img.shields.io/badge/Platform-Android%2010%2B-10b981.svg?style=flat-square&logo=android&logoColor=white)](https://github.com/zerabyte88/LokaScan/releases)
   [![Architecture](https://img.shields.io/badge/Arch-arm64--v8a-8b5cf6.svg?style=flat-square&logo=arm&logoColor=white)](https://github.com/zerabyte88/LokaScan/releases)
   [![Engine](https://img.shields.io/badge/Engine-Kotlin%20%7C%20Jetpack%20Compose-6366f1.svg?style=flat-square)](https://github.com/zerabyte88/LokaScan/releases)
   [![License](https://img.shields.io/badge/License-MIT-f59e0b.svg?style=flat-square&logo=open-source-initiative&logoColor=white)](LICENSE)
 
-  [Download APK](https://github.com/zerabyte88/LokaScan/releases/latest) • [Features](#features) • [Privacy](#privacy) • [Tech Stack](#tech-stack) • [Permissions](#permissions) • [Build](#build-from-source) • [License](#license)
+  [Download APK](https://github.com/zerabyte88/LokaScan/releases) • [Features](#features) • [Privacy](#privacy) • [Tech Stack](#tech-stack) • [Permissions](#permissions) • [Build](#build-from-source) • [License](#license)
 </div>
 
 ---
 
 ## Overview
 
-LokaScan is a lightweight, offline-first Android document scanner built in Kotlin and Jetpack Compose. Capture multi-page paper documents, adjust rotation, filters, and page order locally, export clean A4 PDFs directly to `Downloads`, and copy extracted text with bundled on-device OCR.
+LokaScan is a simple Android app for scanning paper documents completely offline. Scan multiple pages, adjust filters and page order, save them as a PDF, or copy text directly from your pages.
 
-Your documents stay strictly on your device with zero network permissions, zero telemetry, zero accounts, and zero cloud uploads.
+Everything runs on your phone, no internet connection, no account, and no cloud uploads.
 
 ---
 
 ## Features
 
-### Hybrid Document Scanner & Local Page Editor
+### Scan & Edit Pages
 
-- **Capture, Crop & Built-In Scanner Filters**: Uses Google ML Kit Document Scanner in `SCANNER_MODE_BASE_WITH_FILTER` for automatic document detection, manual 4-corner perspective adjustment, scanner filters, and gallery import (up to 50 pages per capture).
-- **Multi-Session Page Appending**: Add more scanned pages directly into the active document session at any time without losing existing pages.
-- **On-Device Page Editor Sheet**: Tap any A4 page card to inspect a live preview, switch between **6 native document filters** (*Original*, *Color Enhance*, *Grayscale*, *Document Contrast*, *Black & White*, and *Warm Paper*), rotate in 90-degree steps, reorder pages left or right, or delete individual pages.
-- **Warm Paper & Ink Compose UI**: Edge-to-edge Jetpack Compose workspace with full Light and Dark themes, tabular monospace page numbering, and accessible touch targets.
+- **Multi-Page Scanning**: Scan documents with automatic edge detection, manual corner adjustment, or import images from your gallery (up to 50 pages per scan).
+- **Add More Pages**: Append new pages to an existing scan at any time without starting over.
+- **Filters & Batch Apply**: Choose from 6 filters (*Original*, *Bright*, *Grayscale*, *Document*, *B & W*, *Warm*), with **Apply to all** to update every page at once.
+- **Arrange & Rotate**: Rotate pages in 90° steps, reorder pages by dragging or using buttons, and delete individual pages.
+- **Accidental-Exit Protection**: Confirmation dialogs ask before rescanning, clearing, or leaving unsaved pages.
 
-### Settings, Localization & About App
+### Save as PDF
 
-- **Live Indonesian & English Switcher**: Switch between **Bahasa Indonesia (ID)** and **English (EN)** in Settings with immediate UI updates and local persistence via `SharedPreferences` (without losing active scanned pages).
-- **About App & License Viewer**: Displays dynamic app version and build number from `PackageManager`, an in-app MIT License viewer, and developer links.
+- **Two File Size Options**: Choose **Standard** for sharp prints and archives, or **Compact** for smaller files that are easier to share.
+- **Flexible Save Folder**: Saves to `Documents/LokaScan` by default, or to any folder you choose in Settings.
+- **Quick Open & Share**: Open or share the PDF right after saving.
 
-### Local PDF Export
+### Copy Text (OCR)
 
-- **Zero-Permission `Downloads` Save**: Writes multi-page PDF files directly into the shared `Downloads` folder using Android's native `MediaStore.Downloads` API (`minSdk = 29`).
-- **Atomic Writes**: Uses `IS_PENDING = 1` during export and removes incomplete rows on error or cancellation so corrupted PDFs are never left behind.
-- **Smart Export Pipeline**: Stream-copies the original scanner PDF when no local edits were made, or renders transformed pages into crisp portrait/landscape A4 PDFs using native `android.graphics.pdf.PdfDocument` when rotated, filtered, reordered, deleted, or appended.
+- **Offline Text Recognition**: Read text from a single page or the entire document without an internet connection.
+- **Edit Before Copying**: Review or edit the detected text and copy it to your clipboard in one tap.
 
-### On-Device OCR
+### Settings
 
-- **Bundled Offline Latin Text Recognition**: Powered by `com.google.mlkit:text-recognition:16.0.1` bundled directly in the APK so text recognition works immediately offline.
-- **Single-Page & Full-Document Extraction**: Extract text from an individual page or across every page (respecting current rotation, filter, and page order) into an editable bottom sheet with tabular character counts and one-tap clipboard copy.
+- **Languages**: Switch between **Bahasa Indonesia** and **English** at any time without losing your current scan.
+- **Themes**: Choose **Auto**, **Light**, **Dark**, or **Deep Dark** (pure black for AMOLED screens).
+- **Save Location & App Info**: Pick your PDF save folder and view the app version and open-source licenses.
 
 ---
 
 ## Privacy
 
-- **Zero Network Access**: Both `android.permission.INTERNET` and `android.permission.ACCESS_NETWORK_STATE` are explicitly stripped from the merged manifest via `tools:node="remove"` and enforced in CI on every commit.
-- **No Camera or Storage Permissions**: Scanning is delegated through the system/Play Services document scanner intent and PDF output uses scoped `MediaStore.Downloads`, requiring zero runtime permissions.
-- **No Cloud Backup**: `android:allowBackup="false"` disables automatic cloud backup of local app data.
-- **On-Device Processing Note**: Document scanning and OCR run locally on the device; the ML Kit Document Scanner module is supplied on-device via Google Play Services.
+- **No Internet Access**: Network permissions are removed from the app and verified automatically on every build.
+- **No Camera or Storage Prompts**: Scanning uses Android's built-in document scanner and PDF saving uses Android's built-in document folder support, so no extra permissions are needed.
+- **No Accounts or Cloud Backup**: Documents stay on your device, and automatic cloud backup is turned off.
+- **Local Processing**: Scanning and text recognition run on your phone (the document scanner module is supplied on-device by Google Play Services).
 
 ---
 
@@ -65,14 +67,14 @@ Your documents stay strictly on your device with zero network permissions, zero 
 <div align="center">
 
 | Layer | Package / Tool | Role |
-| :---: | :---: | :---: |
-| **Language & UI** | Kotlin, Jetpack Compose (BOM `2025.02.00`), Material 3 | Edge-to-edge adaptive Light/Dark interface |
-| **State & Lifecycle** | `lifecycle-viewmodel-compose`, Kotlin Coroutines & `StateFlow` | Unidirectional UI state and cancellation-safe IO |
-| **Document Scanner** | `play-services-mlkit-document-scanner:16.0.0-beta1` | Auto-crop, manual 4-corner adjustment, scanner filters, gallery import |
-| **On-Device OCR** | `com.google.mlkit:text-recognition:16.0.1` | Bundled offline Latin OCR model |
-| **Image & PDF Engine** | Android `BitmapFactory`, `Matrix`, `ColorMatrix`, `PdfDocument` | Native zero-bloat filtering, rotation, and A4 PDF rendering |
-| **Storage Export** | Android `MediaStore.Downloads` (`IS_PENDING`) | Scoped, atomic local PDF saving |
-| **Build System** | Gradle `9.9.3`, AGP `9.5.3`, R8 Full Mode | Compact 64-bit (`arm64-v8a`) builds |
+| :---: | :---: | :--- |
+| **Language & UI** | Kotlin, Jetpack Compose (BOM `2025.02.00`), Material 3 | UI with Auto, Light, Dark, and Deep Dark themes |
+| **State & Lifecycle** | `lifecycle-viewmodel-compose`, Kotlin Coroutines, `StateFlow` | UI state and background file work |
+| **Document Scanner** | `play-services-mlkit-document-scanner:16.0.0-beta1` | Edge detection, corner adjustment, and gallery import |
+| **On-Device OCR** | `com.google.mlkit:text-recognition:16.0.1` | Offline Latin text recognition |
+| **Image & PDF Engine** | Android `BitmapFactory`, `Matrix`, `ColorMatrix`, `PdfDocument` | Filtering, rotation, and A4 PDF rendering |
+| **File Saving** | Android `MediaStore.Files` & Storage Access Framework | Saves to `Documents/LokaScan` or a user-chosen folder |
+| **Build System** | Gradle `9.9.3`, AGP `9.5.3`, R8 | 64-bit (`arm64-v8a`) APK builds |
 
 </div>
 
@@ -80,16 +82,16 @@ Your documents stay strictly on your device with zero network permissions, zero 
 
 ## Permissions
 
-LokaScan requests **zero runtime or network permissions**.
+LokaScan requests **no runtime or network permissions**.
 
 <div align="center">
 
 | Permission | Status | Reason |
 | :--- | :---: | :--- |
-| `android.permission.INTERNET` | **Removed** (`tools:node="remove"`) | Strictly offline; verified in CI against merged manifest |
-| `android.permission.ACCESS_NETWORK_STATE` | **Removed** (`tools:node="remove"`) | No network state probing; verified in CI |
-| `android.permission.CAMERA` | **Not requested** | Delegated via ML Kit Document Scanner intent |
-| `READ_EXTERNAL_STORAGE` / `WRITE_EXTERNAL_STORAGE` | **Not requested** | Scoped `MediaStore.Downloads` on Android 10+ (`minSdk = 29`) |
+| `android.permission.INTERNET` | **Removed** (`tools:node="remove"`) | Offline only; verified in CI |
+| `android.permission.ACCESS_NETWORK_STATE` | **Removed** (`tools:node="remove"`) | No network checks; verified in CI |
+| `android.permission.CAMERA` | **Not requested** | Handled by the document scanner intent |
+| `READ_EXTERNAL_STORAGE` / `WRITE_EXTERNAL_STORAGE` | **Not requested** | Uses `Documents/LokaScan` and Android's folder picker (Android 10+) |
 
 </div>
 
@@ -100,16 +102,13 @@ LokaScan requests **zero runtime or network permissions**.
 ### Prerequisites
 
 - JDK 21 (or JDK 17+)
-- Android SDK (API 35) configured via `ANDROID_HOME` or git-ignored `local.properties`
+- Android SDK (API 35) via `ANDROID_HOME` or git-ignored `local.properties`
 
-### Local Debug Build & Unit Tests
+### Local Debug Build & Tests
 
 ```bash
-# Clone the repository
 git clone https://github.com/zerabyte88/LokaScan.git
 cd LokaScan
-
-# Run unit tests and build the 64-bit debug APK
 ./gradlew testDebugUnitTest assembleDebug
 ```
 
@@ -119,20 +118,20 @@ On Windows PowerShell:
 .\gradlew.bat testDebugUnitTest assembleDebug
 ```
 
-The debug APK (`arm64-v8a`, application ID `com.phantek.gemini.alhena`) is output to `app/build/outputs/apk/debug/app-debug.apk`.
+The debug APK (`arm64-v8a`, application ID `com.phantek.gemini.alhena`) is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
 ### GitHub Actions CI/CD
 
-Workflow [`.github/workflows/android-build.yml`](.github/workflows/android-build.yml) runs automatically on `push` (`main`, `master`, `v*` tags), `pull_request`, and `workflow_dispatch`:
+Workflow [`.github/workflows/android-build.yml`](.github/workflows/android-build.yml) runs on `push` (`main`, `master`, `v*` tags), `pull_request`, and `workflow_dispatch`:
 
 1. Runs `./gradlew testDebugUnitTest assembleDebug --no-daemon`.
-2. Fails the build if the merged debug manifest contains `INTERNET` or `ACCESS_NETWORK_STATE`.
-3. Fails the build if the APK `lib/` directory contains any ABI other than `arm64-v8a`.
+2. Checks that the merged manifest has no `INTERNET` or `ACCESS_NETWORK_STATE` permissions.
+3. Checks that the APK only contains `arm64-v8a` native libraries.
 4. Uploads `lokascan-debug-apk` as a workflow artifact.
 
-#### Optional Signed Release APK & GitHub Releases
+#### Signed Release APK (Pre-release)
 
-On `push` (`main`, `master`, `v*`) and `workflow_dispatch`, CI builds a minified signed release APK (`LokaScan-v1.2.1-arm64-v8a.apk` + `.sha256`, `com.phantek.gemini.alhena`), uploads it as `lokascan-release-apk`, and publishes the raw `.apk` and `.sha256` directly to **GitHub Releases** when all 4 GitHub Repository Secrets are configured (never store real credentials in the repository):
+On `push` (`main`, `master`, `v*`) and `workflow_dispatch`, CI builds a signed release APK (`LokaScan-v1.3.0-arm64-v8a.apk` and `.sha256`), uploads it as `lokascan-release-apk`, and publishes it to **GitHub Releases** as a **pre-release** (not marked as Latest) when all 4 repository secrets are configured:
 
 <div align="center">
 
@@ -145,10 +144,10 @@ On `push` (`main`, `master`, `v*`) and `workflow_dispatch`, CI builds a minified
 
 </div>
 
-If any secret is unset, the release signing step is skipped cleanly while unit tests and the debug APK continue normally.
+If any secret is unset, release signing is skipped and unit tests plus the debug APK build still run normally.
 
 ---
 
 ## License
 
-This project is open-source software licensed under the **[MIT License](LICENSE)**.
+This project is licensed under the **[MIT License](LICENSE)**.

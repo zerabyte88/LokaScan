@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.util.LruCache
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -31,6 +32,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -121,6 +123,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -151,6 +155,7 @@ import com.local.lokascan.ui.theme.LokaMonoTabularStyle
 import com.local.lokascan.ui.theme.LokaScanEasing
 import com.local.lokascan.ui.theme.LokaScanTheme
 import com.local.lokascan.ui.theme.LokaTheme
+import com.local.lokascan.ui.theme.resolveIsDarkTheme
 import com.local.lokascan.ui.theme.withTabularFigures
 import java.text.NumberFormat
 import java.util.Locale
@@ -163,6 +168,13 @@ private const val THUMBNAIL_MAX_DIMENSION_PX = 640
 private const val EDITOR_PREVIEW_MAX_DIMENSION_PX = 960
 private const val THUMBNAIL_CACHE_MAX_ITEMS = 24
 private const val SCAN_PAGE_LIMIT = 50
+
+private enum class WorkspaceConfirmAction {
+    ADD_PAGES,
+    RESCAN,
+    CLEAR_SESSION,
+    LEAVE_TO_HOME,
+}
 
 class MainActivity : ComponentActivity() {
     override fun attachBaseContext(newBase: Context) {
@@ -177,9 +189,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            LokaScanTheme {
-                LokaScanApp(activity = this)
-            }
+            LokaScanApp(activity = this)
         }
     }
 }
@@ -192,274 +202,331 @@ private fun LokaScanApp(
     ),
 ) {
     val uiState by viewModel.uiState.collectAsState()
-    val localizedContext = remember(uiState.language, activity) {
-        val localizedResources = AppPreferences
-            .createLocalizedContext(activity, uiState.language)
-            .resources
-        object : ContextWrapper(activity) {
-            override fun getResources(): Resources = localizedResources
+    val isDarkTheme = resolveIsDarkTheme(uiState.themeMode, isSystemInDarkTheme())
+
+    LaunchedEffect(isDarkTheme) {
+        val barStyle = if (isDarkTheme) {
+            SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        } else {
+            SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT,
+            )
         }
-    }
-    val snackbarHostState = remember { SnackbarHostState() }
-    var showSaveDialog by remember { mutableStateOf(false) }
-    var appendNextScan by remember { mutableStateOf(false) }
-    var showSettings by remember { mutableStateOf(false) }
-
-    BackHandler(enabled = showSettings) {
-        showSettings = false
+        (activity as? ComponentActivity)?.enableEdgeToEdge(
+            statusBarStyle = barStyle,
+            navigationBarStyle = barStyle,
+        )
     }
 
-    val scannerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartIntentSenderForResult(),
-    ) { activityResult ->
-        if (activityResult.resultCode == Activity.RESULT_OK) {
-            runCatching {
-                GmsDocumentScanningResult.fromActivityResultIntent(activityResult.data)
-            }.onSuccess { scanResult ->
-                val pdfUri = scanResult?.pdf?.uri
-                val pageUris = scanResult?.pages?.map { it.imageUri }.orEmpty()
-                if (pdfUri != null || pageUris.isNotEmpty()) {
-                    viewModel.onScanResult(
-                        pdfUri = pdfUri,
-                        pageUris = pageUris,
-                        append = appendNextScan,
-                    )
-                } else {
-                    viewModel.onScanError(localizedContext.getString(R.string.error_scan_empty))
+    LokaScanTheme(themeMode = uiState.themeMode) {
+        val localizedContext = remember(uiState.language, activity) {
+            val localizedResources = AppPreferences
+                .createLocalizedContext(activity, uiState.language)
+                .resources
+            object : ContextWrapper(activity) {
+                override fun getResources(): Resources = localizedResources
+            }
+        }
+        val thumbnailCache = remember {
+            LruCache<String, ImageBitmap>(THUMBNAIL_CACHE_MAX_ITEMS)
+        }
+        val snackbarHostState = remember { SnackbarHostState() }
+        var showSaveDialog by remember { mutableStateOf(false) }
+        var pendingConfirmAction by remember { mutableStateOf<WorkspaceConfirmAction?>(null) }
+        var appendNextScan by remember { mutableStateOf(false) }
+        var showSettings by remember { mutableStateOf(false) }
+
+        val hasScan = uiState.pages.isNotEmpty() || uiState.sourcePdfUri != null
+        val isBusy = uiState.isSavingPdf || uiState.isRunningOcr
+
+        BackHandler(enabled = showSettings) {
+            showSettings = false
+        }
+
+        BackHandler(enabled = hasScan && !showSettings) {
+            when {
+                isBusy -> Unit
+                uiState.savedDownloadUri != null -> viewModel.clearSession()
+                else -> pendingConfirmAction = WorkspaceConfirmAction.LEAVE_TO_HOME
+            }
+        }
+
+        val scannerLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.StartIntentSenderForResult(),
+        ) { activityResult ->
+            if (activityResult.resultCode == Activity.RESULT_OK) {
+                runCatching {
+                    GmsDocumentScanningResult.fromActivityResultIntent(activityResult.data)
+                }.onSuccess { scanResult ->
+                    val pdfUri = scanResult?.pdf?.uri
+                    val pageUris = scanResult?.pages?.map { it.imageUri }.orEmpty()
+                    if (pdfUri != null || pageUris.isNotEmpty()) {
+                        viewModel.onScanResult(
+                            pdfUri = pdfUri,
+                            pageUris = pageUris,
+                            append = appendNextScan,
+                        )
+                    } else {
+                        viewModel.onScanError(localizedContext.getString(R.string.error_scan_empty))
+                    }
+                }.onFailure { error ->
+                    val fallback = localizedContext.getString(R.string.error_scan_empty)
+                    val detail = error.localizedMessage?.takeIf { it.isNotBlank() }
+                    viewModel.onScanError(detail ?: fallback)
                 }
+            }
+        }
+
+        fun launchDocumentScanner(append: Boolean) {
+            appendNextScan = append
+            val fallback = localizedContext.getString(R.string.error_scanner_unavailable)
+            runCatching {
+                val scannerOptions = GmsDocumentScannerOptions.Builder()
+                    .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_BASE_WITH_FILTER)
+                    .setResultFormats(
+                        GmsDocumentScannerOptions.RESULT_FORMAT_PDF,
+                        GmsDocumentScannerOptions.RESULT_FORMAT_JPEG,
+                    )
+                    .setGalleryImportAllowed(true)
+                    .setPageLimit(SCAN_PAGE_LIMIT)
+                    .build()
+                GmsDocumentScanning.getClient(scannerOptions)
+                    .getStartScanIntent(activity)
+            }.onSuccess { intentTask ->
+                intentTask
+                    .addOnSuccessListener { intentSender ->
+                        runCatching {
+                            scannerLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
+                        }.onFailure { error ->
+                            val detail = error.localizedMessage?.takeIf { it.isNotBlank() }
+                            viewModel.onScanError(detail ?: fallback)
+                        }
+                    }
+                    .addOnFailureListener { error ->
+                        val detail = error.localizedMessage?.takeIf { it.isNotBlank() }
+                        viewModel.onScanError(detail ?: fallback)
+                    }
             }.onFailure { error ->
-                val fallback = localizedContext.getString(R.string.error_scan_empty)
                 val detail = error.localizedMessage?.takeIf { it.isNotBlank() }
                 viewModel.onScanError(detail ?: fallback)
             }
         }
-    }
 
-    fun launchDocumentScanner(append: Boolean) {
-        appendNextScan = append
-        val fallback = localizedContext.getString(R.string.error_scanner_unavailable)
-        runCatching {
-            val scannerOptions = GmsDocumentScannerOptions.Builder()
-                .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_BASE_WITH_FILTER)
-                .setResultFormats(
-                    GmsDocumentScannerOptions.RESULT_FORMAT_PDF,
-                    GmsDocumentScannerOptions.RESULT_FORMAT_JPEG,
-                )
-                .setGalleryImportAllowed(true)
-                .setPageLimit(SCAN_PAGE_LIMIT)
-                .build()
-            GmsDocumentScanning.getClient(scannerOptions)
-                .getStartScanIntent(activity)
-        }.onSuccess { intentTask ->
-            intentTask
-                .addOnSuccessListener { intentSender ->
-                    runCatching {
-                        scannerLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
-                    }.onFailure { error ->
-                        val detail = error.localizedMessage?.takeIf { it.isNotBlank() }
-                        viewModel.onScanError(detail ?: fallback)
-                    }
-                }
-                .addOnFailureListener { error ->
-                    val detail = error.localizedMessage?.takeIf { it.isNotBlank() }
-                    viewModel.onScanError(detail ?: fallback)
-                }
-        }.onFailure { error ->
-            val detail = error.localizedMessage?.takeIf { it.isNotBlank() }
-            viewModel.onScanError(detail ?: fallback)
+        LaunchedEffect(uiState.statusMessage) {
+            val message = uiState.statusMessage ?: return@LaunchedEffect
+            snackbarHostState.showSnackbar(
+                message = message,
+                duration = SnackbarDuration.Short,
+            )
+            viewModel.consumeMessages()
         }
-    }
 
-    LaunchedEffect(uiState.statusMessage) {
-        val message = uiState.statusMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(
-            message = message,
-            duration = SnackbarDuration.Short,
-        )
-        viewModel.consumeMessages()
-    }
-
-    val hasScan = uiState.pages.isNotEmpty() || uiState.sourcePdfUri != null
-    val isBusy = uiState.isSavingPdf || uiState.isRunningOcr
-
-    CompositionLocalProvider(
-        LocalContext provides localizedContext,
-        LocalConfiguration provides localizedContext.resources.configuration,
-    ) {
-        AnimatedContent(
-            targetState = showSettings,
-            transitionSpec = {
-                fadeIn(tween(220, easing = LokaScanEasing)) togetherWith
-                    fadeOut(tween(160, easing = LokaScanEasing))
-            },
-            label = "screen_transition",
-        ) { inSettings ->
-            if (inSettings) {
-                SettingsScreen(
-                    activity = activity,
-                    currentLanguage = uiState.language,
-                    onSelectLanguage = viewModel::setLanguage,
-                    onBack = { showSettings = false },
-                )
-            } else {
-                Scaffold(
-                    modifier = Modifier.fillMaxSize(),
-                    containerColor = MaterialTheme.colorScheme.background,
-                    contentColor = MaterialTheme.colorScheme.onBackground,
-                    contentWindowInsets = WindowInsets.systemBars,
-                    topBar = {
-                        LokaTopBar(
-                            hasScan = hasScan,
-                            isBusy = isBusy,
-                            onAddPages = { launchDocumentScanner(append = true) },
-                            onRescan = { launchDocumentScanner(append = false) },
-                            onClearSession = viewModel::clearSession,
-                            onOpenSettings = { showSettings = true },
-                        )
-                    },
-                    bottomBar = {
-                        AnimatedVisibility(
-                            visible = hasScan,
-                            enter = fadeIn(tween(240, easing = LokaScanEasing)) +
-                                expandVertically(tween(280, easing = LokaScanEasing)),
-                            exit = fadeOut(tween(180, easing = LokaScanEasing)) +
-                                shrinkVertically(tween(220, easing = LokaScanEasing)),
-                        ) {
-                            WorkspaceActionBar(
-                                canSavePdf = (uiState.pages.isNotEmpty() || uiState.sourcePdfUri != null) && !isBusy,
-                                canRunOcr = uiState.pages.isNotEmpty() && !isBusy,
-                                onSavePdf = { showSaveDialog = true },
-                                onReadAllText = viewModel::runOcrAllPages,
+        CompositionLocalProvider(
+            LocalContext provides localizedContext,
+            LocalConfiguration provides localizedContext.resources.configuration,
+        ) {
+            AnimatedContent(
+                targetState = showSettings,
+                transitionSpec = {
+                    fadeIn(tween(220, easing = LokaScanEasing)) togetherWith
+                        fadeOut(tween(160, easing = LokaScanEasing))
+                },
+                label = "screen_transition",
+            ) { inSettings ->
+                if (inSettings) {
+                    SettingsScreen(
+                        activity = activity,
+                        currentLanguage = uiState.language,
+                        onSelectLanguage = viewModel::setLanguage,
+                        currentThemeMode = uiState.themeMode,
+                        onSelectThemeMode = viewModel::setThemeMode,
+                        currentSaveLocation = uiState.saveLocation,
+                        onSelectDefaultSaveLocation = viewModel::setDefaultSaveLocation,
+                        onSelectCustomSaveLocation = viewModel::setCustomSaveLocation,
+                        onBack = { showSettings = false },
+                    )
+                } else {
+                    Scaffold(
+                        modifier = Modifier.fillMaxSize(),
+                        containerColor = MaterialTheme.colorScheme.background,
+                        contentColor = MaterialTheme.colorScheme.onBackground,
+                        contentWindowInsets = WindowInsets.systemBars,
+                        topBar = {
+                            LokaTopBar(
+                                hasScan = hasScan,
+                                isBusy = isBusy,
+                                onAddPages = { pendingConfirmAction = WorkspaceConfirmAction.ADD_PAGES },
+                                onRescan = { pendingConfirmAction = WorkspaceConfirmAction.RESCAN },
+                                onClearSession = { pendingConfirmAction = WorkspaceConfirmAction.CLEAR_SESSION },
+                                onOpenSettings = { showSettings = true },
                             )
-                        }
-                    },
-                    snackbarHost = {
-                        SnackbarHost(hostState = snackbarHostState) { data ->
-                            LokaSnackbar(message = data.visuals.message)
-                        }
-                    },
-                ) { innerPadding ->
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(innerPadding),
-                        contentAlignment = Alignment.TopCenter,
-                    ) {
-                        Column(
+                        },
+                        bottomBar = {
+                            AnimatedVisibility(
+                                visible = hasScan,
+                                enter = fadeIn(tween(240, easing = LokaScanEasing)) +
+                                    expandVertically(tween(280, easing = LokaScanEasing)),
+                                exit = fadeOut(tween(180, easing = LokaScanEasing)) +
+                                    shrinkVertically(tween(220, easing = LokaScanEasing)),
+                            ) {
+                                WorkspaceActionBar(
+                                    canSavePdf = (uiState.pages.isNotEmpty() || uiState.sourcePdfUri != null) && !isBusy,
+                                    canRunOcr = uiState.pages.isNotEmpty() && !isBusy,
+                                    onSavePdf = { showSaveDialog = true },
+                                    onReadAllText = viewModel::runOcrAllPages,
+                                )
+                            }
+                        },
+                        snackbarHost = {
+                            SnackbarHost(hostState = snackbarHostState) { data ->
+                                LokaSnackbar(message = data.visuals.message)
+                            }
+                        },
+                    ) { innerPadding ->
+                        Box(
                             modifier = Modifier
-                                .widthIn(max = 600.dp)
-                                .fillMaxSize(),
+                                .fillMaxSize()
+                                .padding(innerPadding),
+                            contentAlignment = Alignment.TopCenter,
                         ) {
-                            AnimatedVisibility(
-                                visible = isBusy,
-                                enter = fadeIn(tween(200, easing = LokaScanEasing)) +
-                                    expandVertically(tween(240, easing = LokaScanEasing)),
-                                exit = fadeOut(tween(160, easing = LokaScanEasing)) +
-                                    shrinkVertically(tween(200, easing = LokaScanEasing)),
+                            Column(
+                                modifier = Modifier
+                                    .widthIn(max = 600.dp)
+                                    .fillMaxSize(),
                             ) {
-                                BusyProgressStrip(
-                                    label = if (uiState.isSavingPdf) {
-                                        stringResource(R.string.status_saving_pdf)
-                                    } else {
-                                        stringResource(R.string.status_running_ocr)
+                                AnimatedVisibility(
+                                    visible = isBusy,
+                                    enter = fadeIn(tween(200, easing = LokaScanEasing)) +
+                                        expandVertically(tween(240, easing = LokaScanEasing)),
+                                    exit = fadeOut(tween(160, easing = LokaScanEasing)) +
+                                        shrinkVertically(tween(200, easing = LokaScanEasing)),
+                                ) {
+                                    BusyProgressStrip(
+                                        label = if (uiState.isSavingPdf) {
+                                            stringResource(R.string.status_saving_pdf)
+                                        } else {
+                                            stringResource(R.string.status_running_ocr)
+                                        },
+                                    )
+                                }
+
+                                AnimatedVisibility(
+                                    visible = uiState.errorMessage != null,
+                                    enter = fadeIn(tween(200, easing = LokaScanEasing)) +
+                                        expandVertically(tween(240, easing = LokaScanEasing)),
+                                    exit = fadeOut(tween(160, easing = LokaScanEasing)) +
+                                        shrinkVertically(tween(200, easing = LokaScanEasing)),
+                                ) {
+                                    val errorText = uiState.errorMessage.orEmpty()
+                                    ErrorNoticeBanner(
+                                        message = errorText,
+                                        onDismiss = viewModel::consumeMessages,
+                                    )
+                                }
+
+                                AnimatedContent(
+                                    targetState = hasScan,
+                                    transitionSpec = {
+                                        fadeIn(tween(280, easing = LokaScanEasing)) togetherWith
+                                            fadeOut(tween(180, easing = LokaScanEasing))
                                     },
-                                )
-                            }
-
-                            AnimatedVisibility(
-                                visible = uiState.errorMessage != null,
-                                enter = fadeIn(tween(200, easing = LokaScanEasing)) +
-                                    expandVertically(tween(240, easing = LokaScanEasing)),
-                                exit = fadeOut(tween(160, easing = LokaScanEasing)) +
-                                    shrinkVertically(tween(200, easing = LokaScanEasing)),
-                            ) {
-                                val errorText = uiState.errorMessage.orEmpty()
-                                ErrorNoticeBanner(
-                                    message = errorText,
-                                    onDismiss = viewModel::consumeMessages,
-                                )
-                            }
-
-                            AnimatedContent(
-                                targetState = hasScan,
-                                transitionSpec = {
-                                    fadeIn(tween(280, easing = LokaScanEasing)) togetherWith
-                                        fadeOut(tween(180, easing = LokaScanEasing))
-                                },
-                                label = "workspace_transition",
-                                modifier = Modifier.weight(1f),
-                            ) { activeWorkspace ->
-                                if (!activeWorkspace) {
-                                    EmptyScanWorkspace(
-                                        onScanClick = { launchDocumentScanner(append = false) },
-                                    )
-                                } else {
-                                    ScannedDocumentWorkspace(
-                                        uiState = uiState,
-                                        isBusy = isBusy,
-                                        onEditPage = viewModel::selectPage,
-                                        onRunPageOcr = viewModel::runOcrSinglePage,
-                                        onDeletePage = viewModel::deletePage,
-                                        onReorderPage = viewModel::reorderPage,
-                                        onOpenSavedPdf = { uri ->
-                                            openPdfExternally(
-                                                activity = activity,
-                                                localizedContext = localizedContext,
-                                                uri = uri,
-                                                onError = viewModel::onScanError,
-                                            )
-                                        },
-                                        onShareSavedPdf = { uri ->
-                                            sharePdfExternally(
-                                                activity = activity,
-                                                localizedContext = localizedContext,
-                                                uri = uri,
-                                                onError = viewModel::onScanError,
-                                            )
-                                        },
-                                    )
+                                    label = "workspace_transition",
+                                    modifier = Modifier.weight(1f),
+                                ) { activeWorkspace ->
+                                    if (!activeWorkspace) {
+                                        EmptyScanWorkspace(
+                                            onScanClick = { launchDocumentScanner(append = false) },
+                                        )
+                                    } else {
+                                        ScannedDocumentWorkspace(
+                                            uiState = uiState,
+                                            thumbnailCache = thumbnailCache,
+                                            isBusy = isBusy,
+                                            onEditPage = viewModel::selectPage,
+                                            onRunPageOcr = viewModel::runOcrSinglePage,
+                                            onDeletePage = viewModel::deletePage,
+                                            onReorderPage = viewModel::reorderPage,
+                                            onOpenSavedPdf = { uri ->
+                                                openPdfExternally(
+                                                    activity = activity,
+                                                    localizedContext = localizedContext,
+                                                    uri = uri,
+                                                    onError = viewModel::onScanError,
+                                                )
+                                            },
+                                            onShareSavedPdf = { uri ->
+                                                sharePdfExternally(
+                                                    activity = activity,
+                                                    localizedContext = localizedContext,
+                                                    uri = uri,
+                                                    onError = viewModel::onScanError,
+                                                )
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
-                }
 
-                if (showSaveDialog) {
-                    SavePdfDialog(
-                        initialFileName = viewModel.defaultPdfFileName(),
-                        onDismiss = { showSaveDialog = false },
-                        onConfirm = { fileName ->
-                            showSaveDialog = false
-                            viewModel.savePdfToDownloads(fileName)
-                        },
-                    )
-                }
+                    val confirmAction = pendingConfirmAction
+                    if (confirmAction != null && hasScan) {
+                        WorkspaceActionConfirmDialog(
+                            action = confirmAction,
+                            pageCount = uiState.pages.size.coerceAtLeast(1),
+                            onDismiss = { pendingConfirmAction = null },
+                            onConfirm = {
+                                pendingConfirmAction = null
+                                when (confirmAction) {
+                                    WorkspaceConfirmAction.ADD_PAGES -> launchDocumentScanner(append = true)
+                                    WorkspaceConfirmAction.RESCAN -> launchDocumentScanner(append = false)
+                                    WorkspaceConfirmAction.CLEAR_SESSION,
+                                    WorkspaceConfirmAction.LEAVE_TO_HOME -> viewModel.clearSession()
+                                }
+                            },
+                        )
+                    }
 
-                val selectedPageIndex = uiState.pages.indexOfFirst { it.id == uiState.selectedPageId }
-                if (selectedPageIndex >= 0) {
-                    val selectedPage = uiState.pages[selectedPageIndex]
-                    PageEditorBottomSheet(
-                        page = selectedPage,
-                        pageIndex = selectedPageIndex,
-                        totalPages = uiState.pages.size,
-                        isBusy = isBusy,
-                        onSelectFilter = { filter -> viewModel.setPageFilter(selectedPage.id, filter) },
-                        onRotate = { viewModel.rotatePage(selectedPage.id, 90) },
-                        onMoveLeft = { viewModel.movePage(selectedPage.id, -1) },
-                        onMoveRight = { viewModel.movePage(selectedPage.id, 1) },
-                        onDelete = { viewModel.deletePage(selectedPage.id) },
-                        onDismiss = { viewModel.selectPage(null) },
-                    )
-                }
+                    if (showSaveDialog) {
+                        SavePdfDialog(
+                            initialFileName = viewModel.defaultPdfFileName(),
+                            saveLocationLabel = uiState.saveLocation.displayLabel(),
+                            onDismiss = { showSaveDialog = false },
+                            onConfirm = { fileName, quality ->
+                                showSaveDialog = false
+                                viewModel.savePdf(fileName, quality)
+                            },
+                        )
+                    }
 
-                if (uiState.ocrText != null) {
-                    OcrResultBottomSheet(
-                        pageLabel = uiState.ocrPageLabel ?: stringResource(R.string.ocr_sheet_title),
-                        text = uiState.ocrText.orEmpty(),
-                        language = uiState.language,
-                        onTextChange = viewModel::updateOcrText,
-                        onDismiss = viewModel::dismissOcrSheet,
-                    )
+                    val selectedPageIndex = uiState.pages.indexOfFirst { it.id == uiState.selectedPageId }
+                    if (selectedPageIndex >= 0) {
+                        val selectedPage = uiState.pages[selectedPageIndex]
+                        PageEditorBottomSheet(
+                            page = selectedPage,
+                            pageIndex = selectedPageIndex,
+                            totalPages = uiState.pages.size,
+                            isBusy = isBusy,
+                            onSelectFilter = { filter -> viewModel.setPageFilter(selectedPage.id, filter) },
+                            onApplyFilterToAll = { viewModel.applyFilterToAllPages(selectedPage.filter) },
+                            onRotate = { viewModel.rotatePage(selectedPage.id, 90) },
+                            onMoveLeft = { viewModel.movePage(selectedPage.id, -1) },
+                            onMoveRight = { viewModel.movePage(selectedPage.id, 1) },
+                            onDelete = { viewModel.deletePage(selectedPage.id) },
+                            onDismiss = { viewModel.selectPage(null) },
+                        )
+                    }
+
+                    if (uiState.ocrText != null) {
+                        OcrResultBottomSheet(
+                            pageLabel = uiState.ocrPageLabel ?: stringResource(R.string.ocr_sheet_title),
+                            text = uiState.ocrText.orEmpty(),
+                            language = uiState.language,
+                            onTextChange = viewModel::updateOcrText,
+                            onDismiss = viewModel::dismissOcrSheet,
+                        )
+                    }
                 }
             }
         }
@@ -791,6 +858,7 @@ private fun PaperStackIllustration() {
 @Composable
 private fun ScannedDocumentWorkspace(
     uiState: ScanUiState,
+    thumbnailCache: LruCache<String, ImageBitmap>,
     isBusy: Boolean,
     onEditPage: (Long) -> Unit,
     onRunPageOcr: (Long) -> Unit,
@@ -799,9 +867,6 @@ private fun ScannedDocumentWorkspace(
     onOpenSavedPdf: (Uri) -> Unit,
     onShareSavedPdf: (Uri) -> Unit,
 ) {
-    val thumbnailCache = remember {
-        LruCache<String, ImageBitmap>(THUMBNAIL_CACHE_MAX_ITEMS)
-    }
     val pageCountFormatted = remember(uiState.pages.size) {
         String.format(Locale.US, "%02d", uiState.pages.size)
     }
@@ -944,6 +1009,8 @@ private fun ScannedDocumentWorkspace(
             ) {
                 SavedPdfConfirmationCard(
                     fileName = uiState.savedFileName,
+                    savedLocationLabel = uiState.savedLocationLabel
+                        ?: uiState.saveLocation.displayLabel(),
                     onOpenPdf = { onOpenSavedPdf(uiState.savedDownloadUri) },
                     onSharePdf = { onShareSavedPdf(uiState.savedDownloadUri) },
                 )
@@ -1013,6 +1080,7 @@ private fun ScannedDocumentWorkspace(
 @Composable
 private fun SavedPdfConfirmationCard(
     fileName: String,
+    savedLocationLabel: String,
     onOpenPdf: () -> Unit,
     onSharePdf: () -> Unit,
 ) {
@@ -1049,7 +1117,7 @@ private fun SavedPdfConfirmationCard(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
-                        text = stringResource(R.string.saved_banner_title),
+                        text = stringResource(R.string.saved_banner_title, savedLocationLabel),
                         style = MaterialTheme.typography.labelMedium,
                         color = lokaColors.muted,
                     )
@@ -1285,6 +1353,7 @@ private fun PageEditorBottomSheet(
     totalPages: Int,
     isBusy: Boolean,
     onSelectFilter: (PageFilter) -> Unit,
+    onApplyFilterToAll: () -> Unit,
     onRotate: () -> Unit,
     onMoveLeft: () -> Unit,
     onMoveRight: () -> Unit,
@@ -1300,14 +1369,21 @@ private fun PageEditorBottomSheet(
 
     var previewBitmap by remember(page.id) { mutableStateOf<ImageBitmap?>(null) }
 
-    LaunchedEffect(page.id, page.uri, page.rotationDegrees, page.filter) {
+    LaunchedEffect(page.id, page.uri, page.rotationDegrees) {
         val decoded = loadTransformedPageBitmap(
             context = context,
             page = page,
             maxDimensionPx = EDITOR_PREVIEW_MAX_DIMENSION_PX,
+            filter = PageFilter.ORIGINAL,
         )
         if (decoded != null) {
             previewBitmap = decoded
+        }
+    }
+
+    val previewColorFilter = remember(page.filter) {
+        PageImageProcessor.filterColorMatrixValues(page.filter)?.let {
+            ColorFilter.colorMatrix(ColorMatrix(it))
         }
     }
 
@@ -1419,6 +1495,7 @@ private fun PageEditorBottomSheet(
                                 bitmap = imageBitmap,
                                 contentDescription = stringResource(R.string.cd_page_preview, pageNumber),
                                 contentScale = ContentScale.Fit,
+                                colorFilter = previewColorFilter,
                                 modifier = Modifier.fillMaxSize(),
                             )
                         } else {
@@ -1439,11 +1516,36 @@ private fun PageEditorBottomSheet(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        text = stringResource(R.string.editor_filter_section),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = lokaColors.muted,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.editor_filter_section),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = lokaColors.muted,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (totalPages > 1) {
+                            TextButton(
+                                onClick = onApplyFilterToAll,
+                                enabled = !isBusy,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.heightIn(min = 36.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.action_apply_filter_all),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (isBusy) {
+                                        lokaColors.muted.copy(alpha = 0.45f)
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    },
+                                )
+                            }
+                        }
+                    }
 
                     Row(
                         modifier = Modifier
@@ -1726,11 +1828,108 @@ private fun WorkspaceActionBar(
 }
 
 @Composable
+private fun WorkspaceActionConfirmDialog(
+    action: WorkspaceConfirmAction,
+    pageCount: Int,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val titleRes: Int
+    val messageRes: Int
+    val confirmLabelRes: Int
+    val isDestructive: Boolean
+
+    when (action) {
+        WorkspaceConfirmAction.ADD_PAGES -> {
+            titleRes = R.string.confirm_add_pages_title
+            messageRes = R.string.confirm_add_pages_message
+            confirmLabelRes = R.string.confirm_add_pages_action
+            isDestructive = false
+        }
+        WorkspaceConfirmAction.RESCAN -> {
+            titleRes = R.string.confirm_rescan_title
+            messageRes = R.string.confirm_rescan_message
+            confirmLabelRes = R.string.confirm_rescan_action
+            isDestructive = true
+        }
+        WorkspaceConfirmAction.CLEAR_SESSION -> {
+            titleRes = R.string.confirm_clear_title
+            messageRes = R.string.confirm_clear_message
+            confirmLabelRes = R.string.confirm_clear_action
+            isDestructive = true
+        }
+        WorkspaceConfirmAction.LEAVE_TO_HOME -> {
+            titleRes = R.string.confirm_leave_title
+            messageRes = R.string.confirm_leave_message
+            confirmLabelRes = R.string.confirm_leave_action
+            isDestructive = true
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(20.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        title = {
+            Text(
+                text = stringResource(titleRes),
+                style = MaterialTheme.typography.titleLarge,
+            )
+        },
+        text = {
+            Text(
+                text = stringResource(messageRes, pageCount),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.action_cancel),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                shape = MaterialTheme.shapes.medium,
+                colors = if (isDestructive) {
+                    ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    )
+                } else {
+                    ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    )
+                },
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text(
+                    text = stringResource(confirmLabelRes),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        },
+    )
+}
+
+@Composable
 private fun SavePdfDialog(
     initialFileName: String,
+    saveLocationLabel: String,
     onDismiss: () -> Unit,
-    onConfirm: (String) -> Unit,
+    onConfirm: (String, PdfQuality) -> Unit,
 ) {
+    val lokaColors = LokaTheme.colors
     val defaultStem = remember(initialFileName) {
         if (initialFileName.endsWith(".pdf", ignoreCase = true)) {
             initialFileName.dropLast(4)
@@ -1739,6 +1938,7 @@ private fun SavePdfDialog(
         }
     }
     var fileNameInput by remember(defaultStem) { mutableStateOf(defaultStem) }
+    var selectedQuality by remember { mutableStateOf(PdfQuality.STANDARD) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1755,34 +1955,60 @@ private fun SavePdfDialog(
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                OutlinedTextField(
-                    value = fileNameInput,
-                    onValueChange = { fileNameInput = it },
-                    label = { Text(text = stringResource(R.string.save_dialog_label)) },
-                    suffix = {
-                        Text(
-                            text = stringResource(R.string.save_dialog_suffix),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = LokaTheme.colors.muted,
-                        )
-                    },
-                    singleLine = true,
-                    shape = MaterialTheme.shapes.medium,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-                        focusedContainerColor = MaterialTheme.colorScheme.background,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.background,
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Text(
-                    text = stringResource(R.string.save_dialog_helper),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = LokaTheme.colors.muted,
-                )
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = fileNameInput,
+                        onValueChange = { fileNameInput = it },
+                        label = { Text(text = stringResource(R.string.save_dialog_label)) },
+                        suffix = {
+                            Text(
+                                text = stringResource(R.string.save_dialog_suffix),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = lokaColors.muted,
+                            )
+                        },
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.medium,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                            focusedContainerColor = MaterialTheme.colorScheme.background,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.background,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = stringResource(R.string.save_dialog_helper, saveLocationLabel),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = lokaColors.muted,
+                    )
+                }
+
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.save_dialog_quality_section),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = lokaColors.muted,
+                    )
+                    PdfQualityOptionCard(
+                        title = stringResource(R.string.pdf_quality_standard_title),
+                        description = stringResource(R.string.pdf_quality_standard_desc),
+                        isSelected = selectedQuality == PdfQuality.STANDARD,
+                        onClick = { selectedQuality = PdfQuality.STANDARD },
+                    )
+                    PdfQualityOptionCard(
+                        title = stringResource(R.string.pdf_quality_compact_title),
+                        description = stringResource(R.string.pdf_quality_compact_desc),
+                        isSelected = selectedQuality == PdfQuality.COMPACT,
+                        onClick = { selectedQuality = PdfQuality.COMPACT },
+                    )
+                }
             }
         },
         dismissButton = {
@@ -1801,7 +2027,7 @@ private fun SavePdfDialog(
             Button(
                 onClick = {
                     val trimmed = fileNameInput.trim().ifEmpty { defaultStem }
-                    onConfirm(trimmed)
+                    onConfirm(trimmed, selectedQuality)
                 },
                 shape = MaterialTheme.shapes.medium,
                 colors = ButtonDefaults.buttonColors(
@@ -1817,6 +2043,78 @@ private fun SavePdfDialog(
             }
         },
     )
+}
+
+@Composable
+private fun PdfQualityOptionCard(
+    title: String,
+    description: String,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+) {
+    val lokaColors = LokaTheme.colors
+
+    Surface(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.medium,
+        color = if (isSelected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            lokaColors.raised
+        },
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isSelected) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+            } else {
+                lokaColors.hairline
+            },
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .semantics { selected = isSelected },
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                )
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                    } else {
+                        lokaColors.muted
+                    },
+                )
+            }
+            if (isSelected) {
+                Icon(
+                    imageVector = Icons.Outlined.Check,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -2095,13 +2393,14 @@ private suspend fun loadTransformedPageBitmap(
     context: Context,
     page: ScannedPage,
     maxDimensionPx: Int,
+    filter: PageFilter = page.filter,
 ): ImageBitmap? = withContext(Dispatchers.IO) {
     runCatching {
         PageImageProcessor.decodeTransformedBitmap(
             context = context,
             uri = page.uri,
             rotationDegrees = page.rotationDegrees,
-            filter = page.filter,
+            filter = filter,
             maxDimensionPx = maxDimensionPx,
         )?.asImageBitmap()
     }.getOrNull()

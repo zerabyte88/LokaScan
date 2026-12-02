@@ -2,8 +2,8 @@
 <resources>
     <string name="app_name">LokaScan</string>
 
-    <string name="empty_title">No scanned pages yet</string>
-    <string name="empty_subtitle">Capture documents to build local PDFs or copy text without an internet connection</string>
+    <string name="empty_title">Scan Documents</string>
+    <string name="empty_subtitle">Arrange pages into a PDF or extract text in seconds.</string>
 
     <string name="action_scan_document">Scan document</string>
     <string name="action_add_pages">Add pages</string>
@@ -28,10 +28,24 @@
     <string name="action_move_left">Left</string>
     <string name="action_move_right">Right</string>
     <string name="action_delete">Delete</string>
+    <string name="action_apply_filter_all">Apply to all</string>
 
     <string name="page_count_format">%1$s pages</string>
     <string name="workspace_subtitle_ready">Tap a page to edit, hold and drag to reorder</string>
-    <string name="saved_banner_title">Saved to Downloads</string>
+    <string name="saved_banner_title">Saved to %1$s</string>
+
+    <string name="confirm_add_pages_title">Add more pages?</string>
+    <string name="confirm_add_pages_message">Open the scanner to add new pages to this %1$d-page session?</string>
+    <string name="confirm_add_pages_action">Add pages</string>
+    <string name="confirm_rescan_title">Rescan from scratch?</string>
+    <string name="confirm_rescan_message">All %1$d current pages and edits will be replaced with a new scan.</string>
+    <string name="confirm_rescan_action">Rescan</string>
+    <string name="confirm_clear_title">Clear all pages?</string>
+    <string name="confirm_clear_message">This %1$d-page session will be removed from the workspace. Any saved PDF will remain intact.</string>
+    <string name="confirm_clear_action">Clear</string>
+    <string name="confirm_leave_title">Leave this session?</string>
+    <string name="confirm_leave_message">This %1$d-page session has not been saved as a PDF yet. Returning to the home screen will clear it.</string>
+    <string name="confirm_leave_action">Leave</string>
 
     <string name="editor_page_title">Page %1$s</string>
     <string name="editor_rotation_format">%1$d°</string>
@@ -45,8 +59,13 @@
 
     <string name="save_dialog_title">Save as PDF</string>
     <string name="save_dialog_label">File name</string>
-    <string name="save_dialog_helper">Saved to the Downloads folder as a local PDF</string>
+    <string name="save_dialog_helper">Saved to %1$s as a local PDF</string>
     <string name="save_dialog_suffix">.pdf</string>
+    <string name="save_dialog_quality_section">PDF quality</string>
+    <string name="pdf_quality_standard_title">Standard</string>
+    <string name="pdf_quality_standard_desc">Sharp and clear for printing or archiving</string>
+    <string name="pdf_quality_compact_title">Compact</string>
+    <string name="pdf_quality_compact_desc">Smaller file size, faster to share</string>
 
     <string name="ocr_sheet_title">Extracted text</string>
     <string name="ocr_char_count_format">%1$s characters</string>
@@ -55,7 +74,7 @@
     <string name="ocr_copied_notice">Text copied to clipboard</string>
     <string name="ocr_clipboard_label">LokaScan text</string>
 
-    <string name="status_saving_pdf">Saving PDF to Downloads</string>
+    <string name="status_saving_pdf">Saving PDF…</string>
     <string name="status_running_ocr">Reading text locally</string>
 
     <string name="cd_page_preview">Preview of page %1$s</string>
@@ -72,6 +91,19 @@
     <string name="settings_section_general">General</string>
     <string name="settings_language_title">Language</string>
     <string name="settings_language_dialog_title">Choose language</string>
+    <string name="settings_theme_title">Theme</string>
+    <string name="settings_theme_dialog_title">Choose theme</string>
+    <string name="theme_auto">Automatic</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="theme_deep_dark">Deep Dark</string>
+    <string name="settings_save_location_title">PDF save location</string>
+    <string name="settings_save_location_dialog_title">Choose save location</string>
+    <string name="save_location_default_title">Documents/LokaScan</string>
+    <string name="save_location_default_desc">Default folder in internal storage</string>
+    <string name="save_location_custom_title">Custom folder</string>
+    <string name="save_location_custom_desc_empty">Choose another folder on device storage</string>
+    <string name="save_location_custom_desc_selected">Selected: %1$s</string>
     <string name="settings_about_title">About app</string>
     <string name="settings_app_version">App version</string>
     <string name="settings_version_format">v%1$s</string>

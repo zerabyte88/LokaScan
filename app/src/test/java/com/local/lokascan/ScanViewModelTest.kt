@@ -1,8 +1,14 @@
 package com.local.lokascan
 
 import com.local.lokascan.ui.APP_LICENSES
+import com.local.lokascan.ui.theme.resolveIsDarkTheme
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -170,5 +176,117 @@ class ScanViewModelTest {
         assertTrue(names.contains("Google ML Kit Document Scanner"))
         assertTrue(names.contains("Google ML Kit Text Recognition"))
         assertTrue(APP_LICENSES.all { it.text.isNotBlank() && it.artifacts.isNotBlank() })
+        val lokaScanEntry = APP_LICENSES.first { it.name == "LokaScan" }
+        assertEquals("github.com/zerabyte88/LokaScan", lokaScanEntry.artifacts)
+    }
+
+    @Test
+    fun appThemeMode_fromKeyResolvesAllModesAndFallsBackToAuto() {
+        assertEquals(AppThemeMode.AUTO, AppThemeMode.fromKey("auto"))
+        assertEquals(AppThemeMode.AUTO, AppThemeMode.fromKey("AUTO"))
+        assertEquals(AppThemeMode.LIGHT, AppThemeMode.fromKey("light"))
+        assertEquals(AppThemeMode.LIGHT, AppThemeMode.fromKey("Light"))
+        assertEquals(AppThemeMode.DARK, AppThemeMode.fromKey("dark"))
+        assertEquals(AppThemeMode.DARK, AppThemeMode.fromKey(" DARK "))
+        assertEquals(AppThemeMode.DEEP_DARK, AppThemeMode.fromKey("deep_dark"))
+        assertEquals(AppThemeMode.DEEP_DARK, AppThemeMode.fromKey("DEEP_DARK"))
+        assertEquals(AppThemeMode.AUTO, AppThemeMode.fromKey(null))
+        assertEquals(AppThemeMode.AUTO, AppThemeMode.fromKey(""))
+        assertEquals(AppThemeMode.AUTO, AppThemeMode.fromKey("   "))
+        assertEquals(AppThemeMode.AUTO, AppThemeMode.fromKey("amoled"))
+    }
+
+    @Test
+    fun resolveIsDarkTheme_handlesAllModesAcrossSystemLightAndDark() {
+        assertFalse(resolveIsDarkTheme(AppThemeMode.AUTO, isSystemDark = false))
+        assertTrue(resolveIsDarkTheme(AppThemeMode.AUTO, isSystemDark = true))
+
+        assertFalse(resolveIsDarkTheme(AppThemeMode.LIGHT, isSystemDark = false))
+        assertFalse(resolveIsDarkTheme(AppThemeMode.LIGHT, isSystemDark = true))
+
+        assertTrue(resolveIsDarkTheme(AppThemeMode.DARK, isSystemDark = false))
+        assertTrue(resolveIsDarkTheme(AppThemeMode.DARK, isSystemDark = true))
+
+        assertTrue(resolveIsDarkTheme(AppThemeMode.DEEP_DARK, isSystemDark = false))
+        assertTrue(resolveIsDarkTheme(AppThemeMode.DEEP_DARK, isSystemDark = true))
+    }
+
+    @Test
+    fun pdfQuality_compactIsSmallerThanStandardAndPrefersRgb565() {
+        assertTrue(PdfQuality.COMPACT.shortSidePx < PdfQuality.STANDARD.shortSidePx)
+        assertTrue(PdfQuality.COMPACT.longSidePx < PdfQuality.STANDARD.longSidePx)
+        assertTrue(PdfQuality.COMPACT.marginPx < PdfQuality.STANDARD.marginPx)
+        assertFalse(PdfQuality.STANDARD.preferRgb565)
+        assertTrue(PdfQuality.COMPACT.preferRgb565)
+    }
+
+    private data class FakePage(
+        val id: Long,
+        val rotationDegrees: Int,
+        val filter: PageFilter,
+    )
+
+    @Test
+    fun applyFilterToPages_updatesAllPagesAndReturnsSameListWhenUnchanged() {
+        val pages = listOf(
+            FakePage(id = 1L, rotationDegrees = 0, filter = PageFilter.ORIGINAL),
+            FakePage(id = 2L, rotationDegrees = 90, filter = PageFilter.GRAYSCALE),
+            FakePage(id = 3L, rotationDegrees = 180, filter = PageFilter.DOCUMENT_CONTRAST),
+        )
+
+        val updated = applyFilterToItems(
+            items = pages,
+            filter = PageFilter.DOCUMENT_CONTRAST,
+            currentFilter = { it.filter },
+            withFilter = { page, nextFilter -> page.copy(filter = nextFilter) },
+        )
+        assertNotSame(pages, updated)
+        assertEquals(3, updated.size)
+        assertTrue(updated.all { it.filter == PageFilter.DOCUMENT_CONTRAST })
+        assertEquals(listOf(0, 90, 180), updated.map { it.rotationDegrees })
+
+        val unchanged = applyFilterToItems(
+            items = updated,
+            filter = PageFilter.DOCUMENT_CONTRAST,
+            currentFilter = { it.filter },
+            withFilter = { page, nextFilter -> page.copy(filter = nextFilter) },
+        )
+        assertSame(updated, unchanged)
+
+        val empty = emptyList<ScannedPage>()
+        assertSame(empty, applyFilterToPages(empty, PageFilter.BLACK_AND_WHITE))
+    }
+
+    @Test
+    fun formatTreeDocumentLabel_parsesCommonSafTreeDocumentIds() {
+        assertEquals("Documents/Kuliah", formatTreeDocumentLabel("primary:Documents/Kuliah"))
+        assertEquals("Internal Storage", formatTreeDocumentLabel("primary:"))
+        assertEquals("Arsip", formatTreeDocumentLabel("1234-5678:Arsip"))
+        assertEquals("Folder", formatTreeDocumentLabel(null))
+        assertEquals("Folder", formatTreeDocumentLabel(""))
+        assertEquals("Folder", formatTreeDocumentLabel("   "))
+        assertEquals(DEFAULT_SAVE_LOCATION_LABEL, PdfSaveLocation.DefaultDocuments.displayLabel())
+        assertEquals(
+            "Documents/Kuliah",
+            PdfSaveLocation.CustomFolder("content://tree", "Documents/Kuliah").displayLabel(),
+        )
+        assertEquals(
+            DEFAULT_SAVE_LOCATION_LABEL,
+            PdfSaveLocation.CustomFolder("content://tree", "   ").displayLabel(),
+        )
+    }
+
+    @Test
+    fun filterColorMatrixValues_returnsNullForOriginalAnd20FloatsForAllOtherFilters() {
+        assertNull(PageImageProcessor.filterColorMatrixValues(PageFilter.ORIGINAL))
+
+        val nonOriginalFilters = PageFilter.entries.filter { it != PageFilter.ORIGINAL }
+        assertEquals(5, nonOriginalFilters.size)
+        nonOriginalFilters.forEach { filter ->
+            val values = PageImageProcessor.filterColorMatrixValues(filter)
+            assertNotNull("Expected 20-float color matrix for $filter", values)
+            assertEquals("Expected 20 elements for $filter", 20, values!!.size)
+            assertTrue("Expected finite values for $filter", values.all { it.isFinite() })
+        }
     }
 }

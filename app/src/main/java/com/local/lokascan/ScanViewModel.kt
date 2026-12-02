@@ -4,10 +4,12 @@ import android.app.Application
 import android.content.ContentValues
 import android.net.Uri
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.io.IOException
+import java.io.OutputStream
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -38,12 +40,15 @@ data class ScannedPage(
 
 data class ScanUiState(
     val language: AppLanguage = AppLanguage.ID,
+    val themeMode: AppThemeMode = AppThemeMode.AUTO,
+    val saveLocation: PdfSaveLocation = PdfSaveLocation.DefaultDocuments,
     val pages: List<ScannedPage> = emptyList(),
     val selectedPageId: Long? = null,
     val sourcePdfUri: Uri? = null,
     val hasEdits: Boolean = false,
     val savedDownloadUri: Uri? = null,
     val savedFileName: String? = null,
+    val savedLocationLabel: String? = null,
     val ocrText: String? = null,
     val ocrPageLabel: String? = null,
     val isSavingPdf: Boolean = false,
@@ -55,7 +60,11 @@ data class ScanUiState(
 class ScanViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _uiState = MutableStateFlow(
-        ScanUiState(language = AppPreferences.getLanguage(application)),
+        ScanUiState(
+            language = AppPreferences.getLanguage(application),
+            themeMode = AppPreferences.getThemeMode(application),
+            saveLocation = AppPreferences.getSaveLocation(application),
+        ),
     )
     val uiState: StateFlow<ScanUiState> = _uiState.asStateFlow()
 
@@ -67,26 +76,50 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(language = language) }
     }
 
+    fun setThemeMode(themeMode: AppThemeMode) {
+        AppPreferences.setThemeMode(getApplication(), themeMode)
+        _uiState.update { it.copy(themeMode = themeMode) }
+    }
+
+    fun setDefaultSaveLocation() {
+        AppPreferences.setDefaultSaveLocation(getApplication())
+        _uiState.update { it.copy(saveLocation = PdfSaveLocation.DefaultDocuments) }
+    }
+
+    fun setCustomSaveLocation(treeUri: Uri, displayName: String) {
+        val uriString = treeUri.toString()
+        val cleanName = displayName.trim().ifBlank { "Folder" }
+        AppPreferences.setCustomSaveLocation(getApplication(), uriString, cleanName)
+        _uiState.update {
+            it.copy(
+                saveLocation = PdfSaveLocation.CustomFolder(
+                    treeUri = uriString,
+                    displayName = cleanName,
+                ),
+            )
+        }
+    }
+
     fun onScanResult(pdfUri: Uri?, pageUris: List<Uri>, append: Boolean = false) {
         val newPages = pageUris.map { uri ->
             ScannedPage(id = nextPageId++, uri = uri)
         }
-        val lang = _uiState.value.language
 
         if (append) {
             if (newPages.isEmpty()) return
             ocrJob?.cancel()
-            val addedMsg = localized(
-                lang = lang,
-                id = "${newPages.size} halaman ditambahkan",
-                en = if (newPages.size == 1) "1 page added" else "${newPages.size} pages added",
-            )
             _uiState.update { current ->
+                val addedMsg = localized(
+                    lang = current.language,
+                    id = "${newPages.size} halaman ditambahkan",
+                    en = if (newPages.size == 1) "1 page added" else "${newPages.size} pages added",
+                )
                 current.copy(
                     pages = current.pages + newPages,
                     hasEdits = true,
                     savedDownloadUri = null,
                     savedFileName = null,
+                    savedLocationLabel = null,
                     ocrText = null,
                     ocrPageLabel = null,
                     isRunningOcr = false,
@@ -98,22 +131,26 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         ocrJob?.cancel()
-        val message = when {
-            newPages.isNotEmpty() -> localized(
-                lang = lang,
-                id = "${newPages.size} halaman siap disimpan",
-                en = if (newPages.size == 1) "1 page ready to save" else "${newPages.size} pages ready to save",
+        _uiState.update { current ->
+            val message = when {
+                newPages.isNotEmpty() -> localized(
+                    lang = current.language,
+                    id = "${newPages.size} halaman siap disimpan",
+                    en = if (newPages.size == 1) "1 page ready to save" else "${newPages.size} pages ready to save",
+                )
+                pdfUri != null -> localized(current.language, "Dokumen siap disimpan", "Document ready to save")
+                else -> null
+            }
+            ScanUiState(
+                language = current.language,
+                themeMode = current.themeMode,
+                saveLocation = current.saveLocation,
+                pages = newPages,
+                sourcePdfUri = pdfUri,
+                hasEdits = false,
+                statusMessage = message,
             )
-            pdfUri != null -> localized(lang, "Dokumen siap disimpan", "Document ready to save")
-            else -> null
         }
-        _uiState.value = ScanUiState(
-            language = lang,
-            pages = newPages,
-            sourcePdfUri = pdfUri,
-            hasEdits = false,
-            statusMessage = message,
-        )
     }
 
     fun onScanError(message: String) {
@@ -152,6 +189,7 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
                 hasEdits = true,
                 savedDownloadUri = null,
                 savedFileName = null,
+                savedLocationLabel = null,
             )
         }
     }
@@ -168,7 +206,37 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
                 hasEdits = true,
                 savedDownloadUri = null,
                 savedFileName = null,
+                savedLocationLabel = null,
             )
+        }
+    }
+
+    fun applyFilterToAllPages(filter: PageFilter) {
+        _uiState.update { current ->
+            if (current.pages.isEmpty()) return@update current
+            val updatedPages = applyFilterToPages(current.pages, filter)
+            val changed = updatedPages !== current.pages
+            val message = localized(
+                current.language,
+                "Filter diterapkan ke semua halaman",
+                "Filter applied to all pages",
+            )
+            if (changed) {
+                current.copy(
+                    pages = updatedPages,
+                    hasEdits = true,
+                    savedDownloadUri = null,
+                    savedFileName = null,
+                    savedLocationLabel = null,
+                    statusMessage = message,
+                    errorMessage = null,
+                )
+            } else {
+                current.copy(
+                    statusMessage = message,
+                    errorMessage = null,
+                )
+            }
         }
     }
 
@@ -184,6 +252,7 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
                 hasEdits = true,
                 savedDownloadUri = null,
                 savedFileName = null,
+                savedLocationLabel = null,
             )
         }
     }
@@ -198,6 +267,7 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
                 hasEdits = true,
                 savedDownloadUri = null,
                 savedFileName = null,
+                savedLocationLabel = null,
             )
         }
     }
@@ -209,7 +279,11 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
             val remaining = current.pages.filterNot { it.id == pageId }
             if (remaining.isEmpty()) {
                 clearedAll = true
-                ScanUiState(language = current.language)
+                ScanUiState(
+                    language = current.language,
+                    themeMode = current.themeMode,
+                    saveLocation = current.saveLocation,
+                )
             } else {
                 current.copy(
                     pages = remaining,
@@ -217,6 +291,7 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
                     hasEdits = true,
                     savedDownloadUri = null,
                     savedFileName = null,
+                    savedLocationLabel = null,
                 )
             }
         }
@@ -227,12 +302,16 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
 
     fun defaultPdfFileName(): String = "LokaScan_${currentTimestamp()}"
 
-    fun savePdfToDownloads(rawName: String) {
+    fun savePdf(rawName: String, quality: PdfQuality = PdfQuality.STANDARD) {
         val snapshot = _uiState.value
         if (snapshot.isSavingPdf) return
         val lang = snapshot.language
 
-        val canCopySourcePdf = !snapshot.hasEdits && snapshot.sourcePdfUri != null
+        val canCopySourcePdf = when {
+            snapshot.pages.isEmpty() && snapshot.sourcePdfUri != null -> true
+            quality == PdfQuality.STANDARD && !snapshot.hasEdits && snapshot.sourcePdfUri != null -> true
+            else -> false
+        }
         if (!canCopySourcePdf && snapshot.pages.isEmpty()) {
             _uiState.update {
                 it.copy(
@@ -258,72 +337,145 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
             val fileName = sanitizePdfFileName(rawName, currentTimestamp())
             val app = getApplication<Application>()
             val resolver = app.contentResolver
-            val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-            val pendingValues = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, fileName)
-                put(MediaStore.Downloads.MIME_TYPE, "application/pdf")
-                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
-                put(MediaStore.Downloads.IS_PENDING, 1)
-            }
+            val saveLocation = snapshot.saveLocation
+            val locationLabel = saveLocation.displayLabel()
 
-            var targetUri: Uri? = null
-            try {
-                targetUri = resolver.insert(collection, pendingValues)
-                    ?: throw IOException(
+            fun writePdfContent(output: OutputStream) {
+                if (canCopySourcePdf) {
+                    val sourceUri = snapshot.sourcePdfUri!!
+                    resolver.openInputStream(sourceUri)?.use { input ->
+                        input.copyTo(output)
+                        output.flush()
+                    } ?: throw IOException(
                         localized(
                             lang,
-                            "Gagal membuat entri file di Downloads",
-                            "Failed to create file in Downloads",
+                            "File PDF hasil scan tidak dapat dibaca",
+                            "Scanned PDF file cannot be read",
                         ),
                     )
+                } else {
+                    PageImageProcessor.writePdfToStream(
+                        context = app,
+                        pages = snapshot.pages,
+                        outputStream = output,
+                        quality = quality,
+                    )
+                }
+            }
 
-                resolver.openOutputStream(targetUri)?.use { output ->
-                    if (canCopySourcePdf) {
-                        val sourceUri = snapshot.sourcePdfUri!!
-                        resolver.openInputStream(sourceUri)?.use { input ->
-                            input.copyTo(output)
-                            output.flush()
+            var createdMediaStoreUri: Uri? = null
+            var createdDocumentUri: Uri? = null
+            fun cleanupPartialOutput() {
+                createdMediaStoreUri?.let { uri ->
+                    runCatching { resolver.delete(uri, null, null) }
+                }
+                createdDocumentUri?.let { uri ->
+                    runCatching { DocumentsContract.deleteDocument(resolver, uri) }
+                }
+            }
+
+            try {
+                val savedUri: Uri = when (saveLocation) {
+                    PdfSaveLocation.DefaultDocuments -> {
+                        val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                        val pendingValues = ContentValues().apply {
+                            put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                            put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf")
+                            put(
+                                MediaStore.MediaColumns.RELATIVE_PATH,
+                                "${Environment.DIRECTORY_DOCUMENTS}/LokaScan",
+                            )
+                            put(MediaStore.MediaColumns.IS_PENDING, 1)
+                        }
+                        val targetUri = resolver.insert(collection, pendingValues)
+                            ?: throw IOException(
+                                localized(
+                                    lang,
+                                    "Gagal membuat entri file di $locationLabel",
+                                    "Failed to create file in $locationLabel",
+                                ),
+                            )
+                        createdMediaStoreUri = targetUri
+
+                        resolver.openOutputStream(targetUri)?.use { output ->
+                            writePdfContent(output)
                         } ?: throw IOException(
                             localized(
                                 lang,
-                                "File PDF hasil scan tidak dapat dibaca",
-                                "Scanned PDF file cannot be read",
+                                "Gagal membuka file tujuan di $locationLabel",
+                                "Failed to open target file in $locationLabel",
                             ),
                         )
-                    } else {
-                        PageImageProcessor.writePdfToStream(app, snapshot.pages, output)
-                    }
-                } ?: throw IOException(
-                    localized(
-                        lang,
-                        "Gagal membuka file tujuan di Downloads",
-                        "Failed to open target file in Downloads",
-                    ),
-                )
 
-                val publishValues = ContentValues().apply {
-                    put(MediaStore.Downloads.IS_PENDING, 0)
+                        val publishValues = ContentValues().apply {
+                            put(MediaStore.MediaColumns.IS_PENDING, 0)
+                        }
+                        resolver.update(targetUri, publishValues, null, null)
+                        targetUri
+                    }
+
+                    is PdfSaveLocation.CustomFolder -> {
+                        val parsedTree = Uri.parse(saveLocation.treeUri)
+                        val treeDocId = try {
+                            DocumentsContract.getTreeDocumentId(parsedTree)
+                        } catch (e: IllegalArgumentException) {
+                            throw SecurityException("Invalid tree URI", e)
+                        }
+                        val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(
+                            parsedTree,
+                            treeDocId,
+                        )
+                        val createdUri = DocumentsContract.createDocument(
+                            resolver,
+                            parentDocUri,
+                            "application/pdf",
+                            fileName,
+                        ) ?: throw SecurityException("Unable to create document in selected folder")
+                        createdDocumentUri = createdUri
+
+                        resolver.openOutputStream(createdUri)?.use { output ->
+                            writePdfContent(output)
+                        } ?: throw IOException(
+                            localized(
+                                lang,
+                                "Gagal membuka file tujuan di $locationLabel",
+                                "Failed to open target file in $locationLabel",
+                            ),
+                        )
+                        createdUri
+                    }
                 }
-                resolver.update(targetUri, publishValues, null, null)
 
                 _uiState.update { current ->
                     val activeLang = current.language
                     current.copy(
-                        savedDownloadUri = targetUri,
+                        savedDownloadUri = savedUri,
                         savedFileName = fileName,
+                        savedLocationLabel = locationLabel,
                         isSavingPdf = false,
                         statusMessage = localized(
                             activeLang,
-                            "Tersimpan di Downloads sebagai $fileName",
-                            "Saved to Downloads as $fileName",
+                            "Tersimpan di $locationLabel sebagai $fileName",
+                            "Saved to $locationLabel as $fileName",
                         ),
                         errorMessage = null,
                     )
                 }
-            } catch (e: Throwable) {
-                targetUri?.let { uri ->
-                    runCatching { resolver.delete(uri, null, null) }
+            } catch (e: SecurityException) {
+                cleanupPartialOutput()
+                _uiState.update { current ->
+                    val activeLang = current.language
+                    current.copy(
+                        isSavingPdf = false,
+                        errorMessage = localized(
+                            activeLang,
+                            "Folder penyimpanan tidak dapat diakses. Pilih ulang folder di Pengaturan.",
+                            "Save folder cannot be accessed. Please re-select the folder in Settings.",
+                        ),
+                    )
                 }
+            } catch (e: Throwable) {
+                cleanupPartialOutput()
                 if (e is CancellationException) throw e
                 _uiState.update { current ->
                     val activeLang = current.language
@@ -490,7 +642,13 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearSession() {
         ocrJob?.cancel()
-        _uiState.update { ScanUiState(language = it.language) }
+        _uiState.update {
+            ScanUiState(
+                language = it.language,
+                themeMode = it.themeMode,
+                saveLocation = it.saveLocation,
+            )
+        }
     }
 
     fun consumeMessages() {
@@ -544,3 +702,25 @@ internal fun <T> reorderList(items: List<T>, fromIndex: Int, toIndex: Int): List
         add(toIndex, removeAt(fromIndex))
     }
 }
+
+internal fun <T> applyFilterToItems(
+    items: List<T>,
+    filter: PageFilter,
+    currentFilter: (T) -> PageFilter,
+    withFilter: (T, PageFilter) -> T,
+): List<T> {
+    if (items.isEmpty() || items.all { currentFilter(it) == filter }) return items
+    return items.map { item ->
+        if (currentFilter(item) == filter) item else withFilter(item, filter)
+    }
+}
+
+internal fun applyFilterToPages(
+    pages: List<ScannedPage>,
+    filter: PageFilter,
+): List<ScannedPage> = applyFilterToItems(
+    items = pages,
+    filter = filter,
+    currentFilter = { it.filter },
+    withFilter = { page, nextFilter -> page.copy(filter = nextFilter) },
+)
