@@ -1,7 +1,9 @@
 package com.local.lokascan
 
+import com.local.lokascan.ui.APP_LICENSES
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ScanViewModelTest {
@@ -147,5 +149,26 @@ class ScanViewModelTest {
         assertEquals(AppLanguage.ID, AppLanguage.fromCode(null))
         assertEquals(AppLanguage.ID, AppLanguage.fromCode(""))
         assertEquals(AppLanguage.ID, AppLanguage.fromCode("fr"))
+    }
+
+    @Test
+    fun reorderList_movesItemsAcrossIndicesAndIgnoresInvalidBounds() {
+        val pages = listOf("p1", "p2", "p3", "p4")
+        assertEquals(listOf("p2", "p3", "p1", "p4"), reorderList(pages, 0, 2))
+        assertEquals(listOf("p1", "p4", "p2", "p3"), reorderList(pages, 3, 1))
+        assertEquals(pages, reorderList(pages, 1, 1))
+        assertEquals(pages, reorderList(pages, -1, 2))
+        assertEquals(pages, reorderList(pages, 0, 9))
+    }
+
+    @Test
+    fun appLicenses_listsLokaScanAndCoreDependenciesWithoutDuplicates() {
+        val names = APP_LICENSES.map { it.name }
+        assertEquals(names.size, names.toSet().size)
+        assertTrue(names.contains("LokaScan"))
+        assertTrue(names.contains("Jetpack Compose"))
+        assertTrue(names.contains("Google ML Kit Document Scanner"))
+        assertTrue(names.contains("Google ML Kit Text Recognition"))
+        assertTrue(APP_LICENSES.all { it.text.isNotBlank() && it.artifacts.isNotBlank() })
     }
 }

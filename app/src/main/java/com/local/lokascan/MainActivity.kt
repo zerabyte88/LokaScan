@@ -53,10 +53,13 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -110,6 +113,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -120,17 +124,24 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
@@ -388,6 +399,8 @@ private fun LokaScanApp(
                                         isBusy = isBusy,
                                         onEditPage = viewModel::selectPage,
                                         onRunPageOcr = viewModel::runOcrSinglePage,
+                                        onDeletePage = viewModel::deletePage,
+                                        onReorderPage = viewModel::reorderPage,
                                         onOpenSavedPdf = { uri ->
                                             openPdfExternally(
                                                 activity = activity,
@@ -781,6 +794,8 @@ private fun ScannedDocumentWorkspace(
     isBusy: Boolean,
     onEditPage: (Long) -> Unit,
     onRunPageOcr: (Long) -> Unit,
+    onDeletePage: (Long) -> Unit,
+    onReorderPage: (Int, Int) -> Unit,
     onOpenSavedPdf: (Uri) -> Unit,
     onShareSavedPdf: (Uri) -> Unit,
 ) {
@@ -790,10 +805,134 @@ private fun ScannedDocumentWorkspace(
     val pageCountFormatted = remember(uiState.pages.size) {
         String.format(Locale.US, "%02d", uiState.pages.size)
     }
+    val gridState = rememberLazyGridState()
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val cardShape = MaterialTheme.shapes.large
+    val horizontalPaddingPx = with(density) { 16.dp.toPx() }
+    val edgeScrollThresholdPx = with(density) { 72.dp.toPx() }
+    val maxAutoScrollStepPx = with(density) { 14.dp.toPx() }
+
+    val latestPages by rememberUpdatedState(uiState.pages)
+    val latestIsBusy by rememberUpdatedState(isBusy)
+    val latestOnReorderPage by rememberUpdatedState(onReorderPage)
+
+    var draggingPageId by remember { mutableStateOf<Long?>(null) }
+    var pointerOffsetInItem by remember { mutableStateOf(Offset.Zero) }
+    var currentPointerInGrid by remember { mutableStateOf(Offset.Zero) }
+    var lastDraggedItemSize by remember { mutableStateOf(IntSize.Zero) }
+
+    LaunchedEffect(isBusy) {
+        if (isBusy) draggingPageId = null
+    }
+
+    fun trySwapDraggedPage(draggedId: Long, desiredTopLeft: Offset, itemSize: IntSize) {
+        if (itemSize.width <= 0 || itemSize.height <= 0) return
+        val centerX = desiredTopLeft.x + itemSize.width / 2f
+        val centerY = desiredTopLeft.y + itemSize.height / 2f
+        val target = gridState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
+            val targetId = info.key as? Long ?: return@firstOrNull false
+            targetId != draggedId &&
+                centerX >= info.offset.x &&
+                centerX <= info.offset.x + info.size.width &&
+                centerY >= info.offset.y &&
+                centerY <= info.offset.y + info.size.height
+        } ?: return
+        val targetId = target.key as? Long ?: return
+        val pagesNow = latestPages
+        val fromIdx = pagesNow.indexOfFirst { it.id == draggedId }
+        val toIdx = pagesNow.indexOfFirst { it.id == targetId }
+        if (fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx) {
+            latestOnReorderPage(fromIdx, toIdx)
+        }
+    }
+
+    LaunchedEffect(draggingPageId) {
+        val activeId = draggingPageId ?: return@LaunchedEffect
+        while (draggingPageId == activeId) {
+            val viewportHeight = gridState.layoutInfo.viewportSize.height.toFloat()
+            val pointerY = currentPointerInGrid.y + gridState.layoutInfo.beforeContentPadding
+            val scrollDelta = when {
+                viewportHeight <= 0f -> 0f
+                pointerY < edgeScrollThresholdPx -> {
+                    val ratio = ((edgeScrollThresholdPx - pointerY) / edgeScrollThresholdPx).coerceIn(0f, 1f)
+                    -maxAutoScrollStepPx * ratio
+                }
+                pointerY > viewportHeight - edgeScrollThresholdPx -> {
+                    val ratio = ((pointerY - (viewportHeight - edgeScrollThresholdPx)) / edgeScrollThresholdPx).coerceIn(0f, 1f)
+                    maxAutoScrollStepPx * ratio
+                }
+                else -> 0f
+            }
+            if (scrollDelta != 0f) {
+                val scrolled = gridState.scrollBy(scrollDelta)
+                if (scrolled != 0f) {
+                    val info = gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == activeId }
+                    val size = info?.size ?: lastDraggedItemSize
+                    trySwapDraggedPage(
+                        draggedId = activeId,
+                        desiredTopLeft = currentPointerInGrid - pointerOffsetInItem,
+                        itemSize = size,
+                    )
+                }
+            }
+            delay(16L)
+        }
+    }
 
     LazyVerticalGrid(
+        state = gridState,
         columns = GridCells.Fixed(2),
-        modifier = Modifier.fillMaxSize(),
+        userScrollEnabled = draggingPageId == null,
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { startOffset ->
+                        if (!latestIsBusy && latestPages.size >= 2) {
+                            val gridPos = Offset(
+                                x = startOffset.x - horizontalPaddingPx,
+                                y = startOffset.y - gridState.layoutInfo.beforeContentPadding,
+                            )
+                            val hit = gridState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
+                                info.key is Long &&
+                                    gridPos.x >= info.offset.x &&
+                                    gridPos.x <= info.offset.x + info.size.width &&
+                                    gridPos.y >= info.offset.y &&
+                                    gridPos.y <= info.offset.y + info.size.height
+                            }
+                            val hitId = hit?.key as? Long
+                            if (hit != null && hitId != null) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                draggingPageId = hitId
+                                pointerOffsetInItem = Offset(
+                                    x = gridPos.x - hit.offset.x,
+                                    y = gridPos.y - hit.offset.y,
+                                )
+                                currentPointerInGrid = gridPos
+                                lastDraggedItemSize = hit.size
+                            }
+                        }
+                    },
+                    onDrag = { change, dragAmount ->
+                        val activeId = draggingPageId
+                        if (activeId != null) {
+                            change.consume()
+                            currentPointerInGrid += dragAmount
+                            val info = gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == activeId }
+                            val size = info?.size ?: lastDraggedItemSize
+                            if (info != null) lastDraggedItemSize = info.size
+                            trySwapDraggedPage(
+                                draggedId = activeId,
+                                desiredTopLeft = currentPointerInGrid - pointerOffsetInItem,
+                                itemSize = size,
+                            )
+                        }
+                    },
+                    onDragEnd = { draggingPageId = null },
+                    onDragCancel = { draggingPageId = null },
+                )
+            },
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -838,13 +977,33 @@ private fun ScannedDocumentWorkspace(
             items = uiState.pages,
             key = { _, page -> page.id },
         ) { index, page ->
+            val isDragging = draggingPageId == page.id
             PageSheetCard(
                 pageIndex = index,
                 page = page,
                 thumbnailCache = thumbnailCache,
                 isBusy = isBusy,
+                isDragging = isDragging,
                 onEditPage = { onEditPage(page.id) },
                 onReadPageText = { onRunPageOcr(page.id) },
+                onDeletePage = { onDeletePage(page.id) },
+                modifier = Modifier
+                    .then(if (isDragging) Modifier else Modifier.animateItem())
+                    .zIndex(if (isDragging) 1f else 0f)
+                    .graphicsLayer {
+                        if (isDragging) {
+                            val info = gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == page.id }
+                            if (info != null) {
+                                val desiredTopLeft = currentPointerInGrid - pointerOffsetInItem
+                                translationX = desiredTopLeft.x - info.offset.x
+                                translationY = desiredTopLeft.y - info.offset.y
+                            }
+                            scaleX = 1.03f
+                            scaleY = 1.03f
+                            shadowElevation = 12.dp.toPx()
+                            shape = cardShape
+                        }
+                    },
             )
         }
     }
@@ -964,8 +1123,11 @@ private fun PageSheetCard(
     page: ScannedPage,
     thumbnailCache: LruCache<String, ImageBitmap>,
     isBusy: Boolean,
+    isDragging: Boolean,
     onEditPage: () -> Unit,
     onReadPageText: () -> Unit,
+    onDeletePage: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val lokaColors = LokaTheme.colors
@@ -997,11 +1159,14 @@ private fun PageSheetCard(
     // Outer radius 16dp - 8dp padding = 8dp inner thumbnail radius
     Surface(
         onClick = onEditPage,
-        enabled = !isBusy,
+        enabled = !isBusy && !isDragging,
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, lokaColors.hairline),
-        modifier = Modifier.fillMaxWidth(),
+        border = BorderStroke(
+            width = if (isDragging) 1.5.dp else 1.dp,
+            color = if (isDragging) MaterialTheme.colorScheme.primary else lokaColors.hairline,
+        ),
+        modifier = modifier.fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier
@@ -1072,8 +1237,8 @@ private fun PageSheetCard(
                 ) {
                     IconButton(
                         onClick = onEditPage,
-                        enabled = !isBusy,
-                        modifier = Modifier.size(48.dp),
+                        enabled = !isBusy && !isDragging,
+                        modifier = Modifier.size(36.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Tune,
@@ -1084,13 +1249,25 @@ private fun PageSheetCard(
                     }
                     IconButton(
                         onClick = onReadPageText,
-                        enabled = !isBusy,
-                        modifier = Modifier.size(48.dp),
+                        enabled = !isBusy && !isDragging,
+                        modifier = Modifier.size(36.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.TextSnippet,
                             contentDescription = stringResource(R.string.action_read_page_text, pageNumber),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = onDeletePage,
+                        enabled = !isBusy && !isDragging,
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = stringResource(R.string.action_delete_page, pageNumber),
+                            tint = if (isBusy) lokaColors.muted.copy(alpha = 0.45f) else MaterialTheme.colorScheme.error,
                             modifier = Modifier.size(20.dp),
                         )
                     }
@@ -1209,14 +1386,14 @@ private fun PageEditorBottomSheet(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
                 HorizontalDivider(
                     thickness = 1.dp,
                     color = lokaColors.hairline,
                 )
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
                 // Live A4 preview card
                 Box(
@@ -1255,7 +1432,7 @@ private fun PageEditorBottomSheet(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
                 // Filter option strip (horizontally scrollable for 6 filters and 2.0x text scale)
                 Column(
@@ -1286,49 +1463,7 @@ private fun PageEditorBottomSheet(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(24.dp))
-
-                // Action bar: Putar, Kiri, Kanan, Hapus
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    EditorActionTile(
-                        icon = Icons.Outlined.RotateRight,
-                        label = stringResource(R.string.action_rotate),
-                        enabled = !isBusy,
-                        isDestructive = false,
-                        onClick = onRotate,
-                        modifier = Modifier.weight(1f),
-                    )
-                    EditorActionTile(
-                        icon = Icons.AutoMirrored.Outlined.ArrowBack,
-                        label = stringResource(R.string.action_move_left),
-                        enabled = !isBusy && pageIndex > 0,
-                        isDestructive = false,
-                        onClick = onMoveLeft,
-                        modifier = Modifier.weight(1f),
-                    )
-                    EditorActionTile(
-                        icon = Icons.AutoMirrored.Outlined.ArrowForward,
-                        label = stringResource(R.string.action_move_right),
-                        enabled = !isBusy && pageIndex < totalPages - 1,
-                        isDestructive = false,
-                        onClick = onMoveRight,
-                        modifier = Modifier.weight(1f),
-                    )
-                    EditorActionTile(
-                        icon = Icons.Outlined.DeleteOutline,
-                        label = stringResource(R.string.action_delete),
-                        enabled = !isBusy,
-                        isDestructive = true,
-                        onClick = onDelete,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(16.dp))
             }
 
             HorizontalDivider(
@@ -1336,7 +1471,49 @@ private fun PageEditorBottomSheet(
                 color = lokaColors.hairline,
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Compact icon-only action bar pinned above Done
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                EditorActionTile(
+                    icon = Icons.Outlined.RotateRight,
+                    label = stringResource(R.string.action_rotate),
+                    enabled = !isBusy,
+                    isDestructive = false,
+                    onClick = onRotate,
+                    modifier = Modifier.weight(1f),
+                )
+                EditorActionTile(
+                    icon = Icons.AutoMirrored.Outlined.ArrowBack,
+                    label = stringResource(R.string.action_move_left),
+                    enabled = !isBusy && pageIndex > 0,
+                    isDestructive = false,
+                    onClick = onMoveLeft,
+                    modifier = Modifier.weight(1f),
+                )
+                EditorActionTile(
+                    icon = Icons.AutoMirrored.Outlined.ArrowForward,
+                    label = stringResource(R.string.action_move_right),
+                    enabled = !isBusy && pageIndex < totalPages - 1,
+                    isDestructive = false,
+                    onClick = onMoveRight,
+                    modifier = Modifier.weight(1f),
+                )
+                EditorActionTile(
+                    icon = Icons.Outlined.DeleteOutline,
+                    label = stringResource(R.string.action_delete),
+                    enabled = !isBusy,
+                    isDestructive = true,
+                    onClick = onDelete,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
 
             Button(
                 onClick = onDismiss,
@@ -1437,28 +1614,17 @@ private fun EditorActionTile(
         color = MaterialTheme.colorScheme.surface,
         contentColor = contentTint,
         border = BorderStroke(1.dp, lokaColors.hairline),
-        modifier = modifier.heightIn(min = 56.dp),
+        modifier = modifier.heightIn(min = 48.dp),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = icon,
-                contentDescription = null,
+                contentDescription = label,
                 tint = contentTint,
-                modifier = Modifier.size(20.dp),
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = contentTint,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
+                modifier = Modifier.size(24.dp),
             )
         }
     }

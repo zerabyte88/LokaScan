@@ -177,12 +177,22 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { current ->
             val index = current.pages.indexOfFirst { it.id == pageId }
             if (index < 0) return@update current
-            val targetIndex = index + delta
-            if (targetIndex !in current.pages.indices) return@update current
+            val reordered = reorderList(current.pages, index, index + delta)
+            if (reordered === current.pages) return@update current
+            current.copy(
+                pages = reordered,
+                hasEdits = true,
+                savedDownloadUri = null,
+                savedFileName = null,
+            )
+        }
+    }
 
-            val reordered = current.pages.toMutableList()
-            val moved = reordered.removeAt(index)
-            reordered.add(targetIndex, moved)
+    fun reorderPage(fromIndex: Int, toIndex: Int) {
+        if (fromIndex == toIndex) return
+        _uiState.update { current ->
+            val reordered = reorderList(current.pages, fromIndex, toIndex)
+            if (reordered === current.pages) return@update current
             current.copy(
                 pages = reordered,
                 hasEdits = true,
@@ -525,4 +535,12 @@ fun formatOcrPages(pageTexts: List<String>): String {
         val text = raw.trim()
         if (text.isEmpty()) null else "--- Halaman ${index + 1} ---\n$text"
     }.joinToString(separator = "\n\n")
+}
+
+internal fun <T> reorderList(items: List<T>, fromIndex: Int, toIndex: Int): List<T> {
+    if (fromIndex == toIndex) return items
+    if (fromIndex !in items.indices || toIndex !in items.indices) return items
+    return items.toMutableList().apply {
+        add(toIndex, removeAt(fromIndex))
+    }
 }

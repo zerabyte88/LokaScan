@@ -5,10 +5,17 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +27,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,8 +35,10 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -38,12 +48,10 @@ import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -59,6 +67,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -66,6 +75,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.local.lokascan.AppLanguage
 import com.local.lokascan.R
+import com.local.lokascan.ui.theme.LokaMonoTabularStyle
+import com.local.lokascan.ui.theme.LokaScanEasing
 import com.local.lokascan.ui.theme.LokaTheme
 import com.local.lokascan.ui.theme.withTabularFigures
 
@@ -75,6 +86,12 @@ private data class AppVersionInfo(
     val versionName: String,
     val versionCode: Long,
 )
+
+private sealed interface SettingsRoute {
+    data object Root : SettingsRoute
+    data object Licenses : SettingsRoute
+    data class LicenseDetail(val entry: LicenseEntry) : SettingsRoute
+}
 
 @Composable
 fun SettingsScreen(
@@ -86,56 +103,95 @@ fun SettingsScreen(
     val lokaColors = LokaTheme.colors
     val versionInfo = remember(activity) { resolveAppVersionInfo(activity) }
     var showLanguageDialog by remember { mutableStateOf(false) }
-    var showLicenseDialog by remember { mutableStateOf(false) }
+    var route by remember { mutableStateOf<SettingsRoute>(SettingsRoute.Root) }
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
-        contentColor = MaterialTheme.colorScheme.onBackground,
-        contentWindowInsets = WindowInsets.systemBars,
-        topBar = {
-            SettingsTopBar(onBack = onBack)
+    BackHandler(enabled = route != SettingsRoute.Root) {
+        route = when (route) {
+            is SettingsRoute.LicenseDetail -> SettingsRoute.Licenses
+            SettingsRoute.Licenses -> SettingsRoute.Root
+            SettingsRoute.Root -> SettingsRoute.Root
+        }
+    }
+
+    AnimatedContent(
+        targetState = route,
+        transitionSpec = {
+            fadeIn(tween(200, easing = LokaScanEasing)) togetherWith
+                fadeOut(tween(140, easing = LokaScanEasing))
         },
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentAlignment = Alignment.TopCenter,
-        ) {
-            Column(
-                modifier = Modifier
-                    .widthIn(max = 600.dp)
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(24.dp),
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.settings_section_general),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = lokaColors.muted,
-                        modifier = Modifier.padding(start = 4.dp),
-                    )
-                    LanguageSettingCard(
-                        currentLanguage = currentLanguage,
-                        onClick = { showLanguageDialog = true },
-                    )
-                }
-
-                AboutDeveloperCard(
-                    versionInfo = versionInfo,
-                    onLicenseClick = { showLicenseDialog = true },
-                    onOpenGitHub = {
-                        runCatching {
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(DEVELOPER_GITHUB_URL))
-                            activity.startActivity(intent)
-                        }
+        label = "settings_route_transition",
+    ) { activeRoute ->
+        when (activeRoute) {
+            SettingsRoute.Root -> {
+                Scaffold(
+                    modifier = Modifier.fillMaxSize(),
+                    containerColor = MaterialTheme.colorScheme.background,
+                    contentColor = MaterialTheme.colorScheme.onBackground,
+                    contentWindowInsets = WindowInsets.systemBars,
+                    topBar = {
+                        SettingsTopBar(
+                            title = stringResource(R.string.settings_title),
+                            onBack = onBack,
+                        )
                     },
+                ) { innerPadding ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding),
+                        contentAlignment = Alignment.TopCenter,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .widthIn(max = 600.dp)
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp, vertical = 20.dp),
+                            verticalArrangement = Arrangement.spacedBy(20.dp),
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.settings_section_general),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = lokaColors.muted,
+                                    modifier = Modifier.padding(start = 4.dp),
+                                )
+                                LanguageSettingCard(
+                                    currentLanguage = currentLanguage,
+                                    onClick = { showLanguageDialog = true },
+                                )
+                            }
+
+                            AboutDeveloperCard(
+                                versionInfo = versionInfo,
+                                onLicenseClick = { route = SettingsRoute.Licenses },
+                                onOpenGitHub = {
+                                    runCatching {
+                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(DEVELOPER_GITHUB_URL))
+                                        activity.startActivity(intent)
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+
+            SettingsRoute.Licenses -> {
+                LicensesListScreen(
+                    versionInfo = versionInfo,
+                    onSelectLicense = { entry -> route = SettingsRoute.LicenseDetail(entry) },
+                    onBack = { route = SettingsRoute.Root },
+                )
+            }
+
+            is SettingsRoute.LicenseDetail -> {
+                LicenseDetailScreen(
+                    entry = activeRoute.entry,
+                    onBack = { route = SettingsRoute.Licenses },
                 )
             }
         }
@@ -151,17 +207,11 @@ fun SettingsScreen(
             onDismiss = { showLanguageDialog = false },
         )
     }
-
-    if (showLicenseDialog) {
-        LicenseInfoDialog(
-            versionInfo = versionInfo,
-            onDismiss = { showLicenseDialog = false },
-        )
-    }
 }
 
 @Composable
 private fun SettingsTopBar(
+    title: String,
     onBack: () -> Unit,
 ) {
     val lokaColors = LokaTheme.colors
@@ -194,7 +244,7 @@ private fun SettingsTopBar(
                 )
             }
             Text(
-                text = stringResource(R.string.settings_title),
+                text = title,
                 style = MaterialTheme.typography.headlineMedium,
                 color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
@@ -300,7 +350,6 @@ private fun AboutDeveloperCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -319,6 +368,8 @@ private fun AboutDeveloperCard(
                 )
             }
 
+            Spacer(modifier = Modifier.height(12.dp))
+
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -331,52 +382,21 @@ private fun AboutDeveloperCard(
                     label = stringResource(R.string.settings_build_number),
                     value = versionInfo.versionCode.toString(),
                 )
-                Surface(
+                AboutDetailRow(
+                    label = stringResource(R.string.settings_license_label),
+                    value = stringResource(R.string.settings_license_value),
                     onClick = onLicenseClick,
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.surface,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.settings_license_label),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = lokaColors.muted,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.settings_license_value),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            Icon(
-                                imageVector = Icons.Outlined.ChevronRight,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    }
-                }
+                )
             }
+
+            Spacer(modifier = Modifier.height(12.dp))
 
             HorizontalDivider(
                 thickness = 1.dp,
                 color = lokaColors.hairline,
             )
+
+            Spacer(modifier = Modifier.height(12.dp))
 
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
@@ -404,7 +424,7 @@ private fun AboutDeveloperCard(
                             ),
                     )
                     Column(
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
                             text = stringResource(R.string.settings_developer_name),
@@ -423,28 +443,31 @@ private fun AboutDeveloperCard(
                     }
                 }
 
-                OutlinedButton(
-                    onClick = onOpenGitHub,
-                    shape = MaterialTheme.shapes.small,
-                    border = BorderStroke(1.dp, lokaColors.hairline),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = lokaColors.raised,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                    ),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                Row(
                     modifier = Modifier
                         .align(Alignment.CenterVertically)
-                        .heightIn(min = 48.dp),
+                        .clip(MaterialTheme.shapes.small)
+                        .background(lokaColors.raised)
+                        .border(
+                            width = 1.dp,
+                            color = lokaColors.hairline,
+                            shape = MaterialTheme.shapes.small,
+                        )
+                        .clickable(role = Role.Button, onClick = onOpenGitHub)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
                         contentDescription = null,
-                        modifier = Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(16.dp),
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = stringResource(R.string.settings_github_action),
                         style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
             }
@@ -456,13 +479,24 @@ private fun AboutDeveloperCard(
 private fun AboutDetailRow(
     label: String,
     value: String,
+    onClick: (() -> Unit)? = null,
 ) {
     val lokaColors = LokaTheme.colors
+    val rowModifier = Modifier
+        .fillMaxWidth()
+        .then(
+            if (onClick != null) {
+                Modifier
+                    .clip(MaterialTheme.shapes.small)
+                    .clickable(role = Role.Button, onClick = onClick)
+            } else {
+                Modifier
+            },
+        )
+        .padding(vertical = 4.dp)
 
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
+        modifier = rowModifier,
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -476,8 +510,238 @@ private fun AboutDetailRow(
         Text(
             text = value,
             style = MaterialTheme.typography.labelLarge.withTabularFigures(),
-            color = MaterialTheme.colorScheme.onSurface,
+            color = if (onClick != null) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            },
         )
+    }
+}
+
+@Composable
+private fun LicensesListScreen(
+    versionInfo: AppVersionInfo,
+    onSelectLicense: (LicenseEntry) -> Unit,
+    onBack: () -> Unit,
+) {
+    val lokaColors = LokaTheme.colors
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground,
+        contentWindowInsets = WindowInsets.systemBars,
+        topBar = {
+            SettingsTopBar(
+                title = stringResource(R.string.license_dialog_title),
+                onBack = onBack,
+            )
+        },
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            LazyColumn(
+                modifier = Modifier
+                    .widthIn(max = 600.dp)
+                    .fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp),
+            ) {
+                item(key = "license_app_header") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Image(
+                                painter = painterResource(R.drawable.ic_launcher_background),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            Image(
+                                painter = painterResource(R.drawable.ic_launcher_foreground),
+                                contentDescription = null,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Text(
+                            text = stringResource(R.string.app_name),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+
+                        Spacer(modifier = Modifier.height(4.dp))
+
+                        Text(
+                            text = stringResource(
+                                R.string.license_version_format,
+                                versionInfo.versionName,
+                                versionInfo.versionCode,
+                            ),
+                            style = MaterialTheme.typography.bodySmall.withTabularFigures(),
+                            color = lokaColors.muted,
+                        )
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Text(
+                            text = stringResource(R.string.license_copyright),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = lokaColors.muted,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+
+                item(key = "license_header_divider") {
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = lokaColors.hairline,
+                        modifier = Modifier.padding(bottom = 12.dp),
+                    )
+                }
+
+                item(key = "license_list_card") {
+                    Surface(
+                        shape = MaterialTheme.shapes.large,
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, lokaColors.hairline),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            APP_LICENSES.forEachIndexed { index, entry ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable(
+                                            role = Role.Button,
+                                            onClick = { onSelectLicense(entry) },
+                                        )
+                                        .heightIn(min = 56.dp)
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        Text(
+                                            text = entry.name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = entry.licenseType,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = lokaColors.muted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Outlined.ChevronRight,
+                                        contentDescription = null,
+                                        tint = lokaColors.muted,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                                if (index < APP_LICENSES.lastIndex) {
+                                    HorizontalDivider(
+                                        thickness = 1.dp,
+                                        color = lokaColors.hairline,
+                                        modifier = Modifier.padding(horizontal = 16.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LicenseDetailScreen(
+    entry: LicenseEntry,
+    onBack: () -> Unit,
+) {
+    val lokaColors = LokaTheme.colors
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground,
+        contentWindowInsets = WindowInsets.systemBars,
+        topBar = {
+            SettingsTopBar(
+                title = entry.name,
+                onBack = onBack,
+            )
+        },
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 600.dp)
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = entry.licenseType,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        text = entry.artifacts,
+                        style = LokaMonoTabularStyle,
+                        color = lokaColors.muted,
+                    )
+                }
+
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = lokaColors.hairline,
+                )
+
+                SelectionContainer {
+                    Text(
+                        text = entry.text,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -577,101 +841,6 @@ private fun LanguagePickerDialog(
     )
 }
 
-@Composable
-private fun LicenseInfoDialog(
-    versionInfo: AppVersionInfo,
-    onDismiss: () -> Unit,
-) {
-    val lokaColors = LokaTheme.colors
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(20.dp),
-        containerColor = MaterialTheme.colorScheme.surface,
-        titleContentColor = MaterialTheme.colorScheme.onSurface,
-        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        title = {
-            Text(
-                text = stringResource(R.string.license_dialog_title),
-                style = MaterialTheme.typography.titleLarge,
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(56.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.primary),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Image(
-                        painter = painterResource(R.drawable.ic_launcher_foreground),
-                        contentDescription = null,
-                        modifier = Modifier.size(56.dp),
-                    )
-                }
-
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = stringResource(
-                            R.string.license_version_format,
-                            versionInfo.versionName,
-                            versionInfo.versionCode,
-                        ),
-                        style = MaterialTheme.typography.bodySmall.withTabularFigures(),
-                        color = lokaColors.muted,
-                    )
-                    Text(
-                        text = stringResource(R.string.license_copyright),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = lokaColors.muted,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-
-                HorizontalDivider(
-                    thickness = 1.dp,
-                    color = lokaColors.hairline,
-                )
-
-                Text(
-                    text = stringResource(R.string.license_mit_body),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.heightIn(min = 48.dp),
-            ) {
-                Text(
-                    text = stringResource(R.string.action_close),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-        },
-    )
-}
-
 private fun resolveAppVersionInfo(activity: Activity): AppVersionInfo = runCatching {
     val pm = activity.packageManager
     val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -681,12 +850,12 @@ private fun resolveAppVersionInfo(activity: Activity): AppVersionInfo = runCatch
         pm.getPackageInfo(activity.packageName, 0)
     }
     AppVersionInfo(
-        versionName = info.versionName ?: "1.1.0",
+        versionName = info.versionName ?: "1.2.1",
         versionCode = info.longVersionCode,
     )
 }.getOrDefault(
     AppVersionInfo(
-        versionName = "1.1.0",
-        versionCode = 2L,
+        versionName = "1.2.1",
+        versionCode = 4L,
     ),
 )

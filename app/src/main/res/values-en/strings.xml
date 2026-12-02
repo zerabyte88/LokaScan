@@ -14,6 +14,7 @@
     <string name="action_read_text">Read text</string>
     <string name="action_edit_page">Edit page %1$s</string>
     <string name="action_read_page_text">Read text on page %1$s</string>
+    <string name="action_delete_page">Delete page %1$s</string>
     <string name="action_open_pdf">Open PDF</string>
     <string name="action_share_pdf">Share</string>
     <string name="action_copy_all">Copy all</string>
@@ -29,7 +30,7 @@
     <string name="action_delete">Delete</string>
 
     <string name="page_count_format">%1$s pages</string>
-    <string name="workspace_subtitle_ready">Tap a page to adjust filters or rotation, then save as PDF</string>
+    <string name="workspace_subtitle_ready">Tap a page to edit, hold and drag to reorder</string>
     <string name="saved_banner_title">Saved to Downloads</string>
 
     <string name="editor_page_title">Page %1$s</string>
@@ -80,8 +81,7 @@
     <string name="settings_developer_name">Developer: zerabyte88</string>
     <string name="settings_developer_handle">github.com/zerabyte88</string>
     <string name="settings_github_action">GitHub</string>
-    <string name="license_dialog_title">License</string>
+    <string name="license_dialog_title">Licenses</string>
     <string name="license_version_format">v%1$s (%2$d)</string>
-    <string name="license_copyright">Copyright © 2026 zerabyte88</string>
-    <string name="license_mit_body">Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files, to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, subject to the MIT License terms. The Software is provided as is, without warranty of any kind.</string>
+    <string name="license_copyright">Copyright © 2026 zerabyte88\nLicensed under the MIT License.</string>
 </resources>

@@ -14,6 +14,7 @@
     <string name="action_read_text">Baca teks</string>
     <string name="action_edit_page">Atur halaman %1$s</string>
     <string name="action_read_page_text">Baca teks halaman %1$s</string>
+    <string name="action_delete_page">Hapus halaman %1$s</string>
     <string name="action_open_pdf">Buka PDF</string>
     <string name="action_share_pdf">Bagikan</string>
     <string name="action_copy_all">Salin semua</string>
@@ -29,7 +30,7 @@
     <string name="action_delete">Hapus</string>
 
     <string name="page_count_format">%1$s halaman</string>
-    <string name="workspace_subtitle_ready">Ketuk halaman untuk atur filter atau putar, lalu simpan PDF</string>
+    <string name="workspace_subtitle_ready">Ketuk halaman untuk edit, tahan dan geser untuk ubah urutan</string>
     <string name="saved_banner_title">Tersimpan di Downloads</string>
 
     <string name="editor_page_title">Halaman %1$s</string>
@@ -82,6 +83,5 @@
     <string name="settings_github_action">GitHub</string>
     <string name="license_dialog_title">Lisensi</string>
     <string name="license_version_format">v%1$s (%2$d)</string>
-    <string name="license_copyright">Copyright © 2026 zerabyte88</string>
-    <string name="license_mit_body">Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files, to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, subject to the MIT License terms. The Software is provided as is, without warranty of any kind.</string>
+    <string name="license_copyright">Copyright © 2026 zerabyte88\nDirilis di bawah Lisensi MIT.</string>
 </resources>

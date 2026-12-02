@@ -5,7 +5,7 @@
 
   **Offline Android document scanner with local page editor, atomic MediaStore PDF export, and bundled on-device Latin OCR without internet permission.**
 
-  [![Version](https://img.shields.io/badge/Version-v1.2.0-2F5D50.svg?style=flat-square)](https://github.com/zerabyte88/LokaScan/releases)
+  [![Version](https://img.shields.io/badge/Version-v1.2.1-2F5D50.svg?style=flat-square)](https://github.com/zerabyte88/LokaScan/releases)
   [![Platform](https://img.shields.io/badge/Platform-Android%2010%2B-10b981.svg?style=flat-square&logo=android&logoColor=white)](https://github.com/zerabyte88/LokaScan/releases)
   [![Architecture](https://img.shields.io/badge/Arch-arm64--v8a-8b5cf6.svg?style=flat-square&logo=arm&logoColor=white)](https://github.com/zerabyte88/LokaScan/releases)
   [![Engine](https://img.shields.io/badge/Engine-Kotlin%20%7C%20Jetpack%20Compose-6366f1.svg?style=flat-square)](https://github.com/zerabyte88/LokaScan/releases)
@@ -132,7 +132,7 @@ Workflow [`.github/workflows/android-build.yml`](.github/workflows/android-build
 
 #### Optional Signed Release APK & GitHub Releases
 
-On `push` (`main`, `master`, `v*`) and `workflow_dispatch`, CI builds a minified signed release APK (`LokaScan-v1.2.0-arm64-v8a.apk` + `.sha256`, `com.phantek.gemini.alhena`), uploads it as `lokascan-release-apk`, and publishes the raw `.apk` and `.sha256` directly to **GitHub Releases** when all 4 GitHub Repository Secrets are configured (never store real credentials in the repository):
+On `push` (`main`, `master`, `v*`) and `workflow_dispatch`, CI builds a minified signed release APK (`LokaScan-v1.2.1-arm64-v8a.apk` + `.sha256`, `com.phantek.gemini.alhena`), uploads it as `lokascan-release-apk`, and publishes the raw `.apk` and `.sha256` directly to **GitHub Releases** when all 4 GitHub Repository Secrets are configured (never store real credentials in the repository):
 
 <div align="center">
 
