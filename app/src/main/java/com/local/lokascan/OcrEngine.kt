@@ -51,23 +51,21 @@ object OcrEngine {
         }
     }
 
-    suspend fun extractAllPages(context: Context, pageUris: List<Uri>): String = withContext(Dispatchers.IO) {
-        if (pageUris.isEmpty()) return@withContext ""
-        val pageTexts = pageUris.map { uri ->
-            coroutineContext.ensureActive()
-            extractText(context, uri)
-        }
-        formatOcrPages(pageTexts)
-    }
-
-    suspend fun extractAllScannedPages(context: Context, pages: List<ScannedPage>): String =
+    suspend fun extractAllScannedPages(
+        context: Context,
+        pages: List<ScannedPage>,
+        language: AppLanguage = AppLanguage.ID,
+        onPageProgress: (current: Int, total: Int) -> Unit = { _, _ -> },
+    ): String =
         withContext(Dispatchers.IO) {
             if (pages.isEmpty()) return@withContext ""
-            val pageTexts = pages.map { page ->
+            val total = pages.size
+            val pageTexts = pages.mapIndexed { index, page ->
                 coroutineContext.ensureActive()
+                onPageProgress(index + 1, total)
                 extractPage(context, page)
             }
-            formatOcrPages(pageTexts)
+            formatOcrPages(pageTexts, language)
         }
 
     private suspend fun recognize(image: InputImage): String = suspendCancellableCoroutine { cont ->

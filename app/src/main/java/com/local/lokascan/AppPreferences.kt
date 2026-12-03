@@ -2,6 +2,8 @@ package com.local.lokascan
 
 import android.content.Context
 import android.content.res.Configuration
+import android.os.LocaleList
+import androidx.compose.runtime.Immutable
 import java.util.Locale
 
 enum class AppLanguage(val code: String, val nativeName: String) {
@@ -28,6 +30,7 @@ enum class AppThemeMode(val key: String) {
 
 const val DEFAULT_SAVE_LOCATION_LABEL = "Documents/LokaScan"
 
+@Immutable
 sealed interface PdfSaveLocation {
     data object DefaultDocuments : PdfSaveLocation
     data class CustomFolder(val treeUri: String, val displayName: String) : PdfSaveLocation
@@ -38,7 +41,10 @@ fun PdfSaveLocation.displayLabel(): String = when (this) {
     is PdfSaveLocation.CustomFolder -> displayName.ifBlank { DEFAULT_SAVE_LOCATION_LABEL }
 }
 
-fun formatTreeDocumentLabel(treeDocumentId: String?): String {
+fun formatTreeDocumentLabel(
+    treeDocumentId: String?,
+    language: AppLanguage = AppLanguage.EN,
+): String {
     val raw = treeDocumentId?.trim().orEmpty()
     if (raw.isEmpty()) return "Folder"
     val colonIndex = raw.indexOf(':')
@@ -49,7 +55,8 @@ fun formatTreeDocumentLabel(treeDocumentId: String?): String {
     val relativePath = raw.substring(colonIndex + 1).trim().trim('/')
     return when {
         relativePath.isNotEmpty() -> relativePath
-        volume.equals("primary", ignoreCase = true) -> "Internal Storage"
+        volume.equals("primary", ignoreCase = true) ->
+            if (language == AppLanguage.ID) "Penyimpanan internal" else "Internal Storage"
         volume.isNotEmpty() -> volume
         else -> "Folder"
     }
@@ -68,10 +75,11 @@ object AppPreferences {
     }
 
     fun setLanguage(context: Context, language: AppLanguage) {
+        Locale.setDefault(Locale.forLanguageTag(language.code))
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_LANGUAGE, language.code)
-            .apply()
+            .commit()
     }
 
     fun getThemeMode(context: Context): AppThemeMode {
@@ -119,8 +127,10 @@ object AppPreferences {
 
     fun createLocalizedContext(base: Context, language: AppLanguage): Context {
         val locale = Locale.forLanguageTag(language.code)
+        Locale.setDefault(locale)
         val config = Configuration(base.resources.configuration).apply {
-            setLocale(locale)
+            setLocales(LocaleList(locale))
+            setLayoutDirection(locale)
         }
         return base.createConfigurationContext(config)
     }

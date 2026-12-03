@@ -5,9 +5,9 @@
     <string name="empty_title">Pindai Dokumen</string>
     <string name="empty_subtitle">Susun halaman jadi PDF atau ambil teksnya dengan cepat.</string>
 
-    <string name="action_scan_document">Scan dokumen</string>
+    <string name="action_scan_document">Pindai dokumen</string>
     <string name="action_add_pages">Tambah halaman</string>
-    <string name="action_rescan">Scan ulang</string>
+    <string name="action_rescan">Pindai ulang</string>
     <string name="action_clear_session">Bersihkan</string>
     <string name="action_back">Kembali</string>
     <string name="action_save_pdf">Simpan PDF</string>
@@ -29,22 +29,35 @@
     <string name="action_move_right">Kanan</string>
     <string name="action_delete">Hapus</string>
     <string name="action_apply_filter_all">Terapkan ke semua</string>
+    <string name="action_undo">Urungkan</string>
+    <string name="action_share_text">Bagikan teks</string>
+    <string name="action_export_jpeg">Simpan gambar</string>
+    <string name="action_zoom_preview">Perbesar pratinjau</string>
 
-    <string name="page_count_format">%1$s halaman</string>
+    <plurals name="page_count_plural">
+        <item quantity="one">%1$s halaman</item>
+        <item quantity="other">%1$s halaman</item>
+    </plurals>
     <string name="workspace_subtitle_ready">Ketuk halaman untuk edit, tahan dan geser untuk ubah urutan</string>
     <string name="saved_banner_title">Tersimpan di %1$s</string>
 
-    <string name="confirm_add_pages_title">Tambah halaman?</string>
-    <string name="confirm_add_pages_message">Buka pemindai untuk menambah halaman baru ke sesi %1$d halaman ini?</string>
-    <string name="confirm_add_pages_action">Tambah</string>
-    <string name="confirm_rescan_title">Scan ulang dari awal?</string>
-    <string name="confirm_rescan_message">Semua %1$d halaman saat ini dan perubahannya akan diganti dengan hasil pindai baru.</string>
-    <string name="confirm_rescan_action">Scan ulang</string>
+    <string name="confirm_rescan_title">Pindai ulang dari awal?</string>
+    <plurals name="confirm_rescan_message_plural">
+        <item quantity="one">%1$d halaman saat ini dan perubahannya akan diganti dengan hasil pindai baru.</item>
+        <item quantity="other">Semua %1$d halaman saat ini dan perubahannya akan diganti dengan hasil pindai baru.</item>
+    </plurals>
+    <string name="confirm_rescan_action">Pindai ulang</string>
     <string name="confirm_clear_title">Bersihkan semua halaman?</string>
-    <string name="confirm_clear_message">Sesi dengan %1$d halaman ini akan dihapus dari layar kerja. PDF yang sudah tersimpan tetap aman.</string>
+    <plurals name="confirm_clear_message_plural">
+        <item quantity="one">Sesi dengan %1$d halaman ini akan dihapus dari layar kerja. PDF yang sudah tersimpan tetap aman.</item>
+        <item quantity="other">Sesi dengan %1$d halaman ini akan dihapus dari layar kerja. PDF yang sudah tersimpan tetap aman.</item>
+    </plurals>
     <string name="confirm_clear_action">Bersihkan</string>
     <string name="confirm_leave_title">Keluar dari sesi ini?</string>
-    <string name="confirm_leave_message">Ada %1$d halaman yang belum disimpan sebagai PDF. Jika kembali ke beranda, sesi ini akan dibersihkan.</string>
+    <plurals name="confirm_leave_message_plural">
+        <item quantity="one">Ada %1$d halaman yang belum disimpan sebagai PDF. Jika kembali ke beranda, sesi ini akan dibersihkan.</item>
+        <item quantity="other">Ada %1$d halaman yang belum disimpan sebagai PDF. Jika kembali ke beranda, sesi ini akan dibersihkan.</item>
+    </plurals>
     <string name="confirm_leave_action">Keluar</string>
 
     <string name="editor_page_title">Halaman %1$s</string>
@@ -68,14 +81,24 @@
     <string name="pdf_quality_compact_desc">Ukuran berkas lebih kecil, cepat dibagikan</string>
 
     <string name="ocr_sheet_title">Teks hasil baca</string>
-    <string name="ocr_char_count_format">%1$s karakter</string>
+    <plurals name="ocr_char_count_plural">
+        <item quantity="one">%1$s karakter</item>
+        <item quantity="other">%1$s karakter</item>
+    </plurals>
     <string name="ocr_empty_hint">Tidak ada teks yang terbaca pada lembar ini</string>
     <string name="ocr_field_label">Teks dokumen</string>
     <string name="ocr_copied_notice">Teks disalin ke papan klip</string>
     <string name="ocr_clipboard_label">Teks LokaScan</string>
 
     <string name="status_saving_pdf">Menyimpan PDF…</string>
+    <string name="status_saving_pdf_progress">Menyimpan PDF (%1$d/%2$d)…</string>
     <string name="status_running_ocr">Membaca teks secara lokal</string>
+    <string name="status_running_ocr_progress">Membaca teks (%1$d/%2$d)…</string>
+    <string name="status_exporting_image">Menyimpan gambar…</string>
+    <string name="status_page_deleted">Halaman %1$s dihapus</string>
+    <string name="status_page_restored">Halaman dipulihkan</string>
+    <string name="status_task_cancelled">Proses dibatalkan</string>
+    <string name="status_image_saved">Gambar tersimpan di Pictures/LokaScan sebagai %1$s</string>
 
     <string name="cd_page_preview">Pratinjau halaman %1$s</string>
     <string name="cd_empty_illustration">Ilustrasi tumpukan kertas dokumen</string>
@@ -85,7 +108,38 @@
     <string name="error_scanner_unavailable">Pemindai dokumen tidak dapat dibuka di perangkat ini</string>
     <string name="error_open_pdf_unavailable">Tidak ada aplikasi penampil PDF yang terpasang</string>
     <string name="error_share_pdf_unavailable">Tidak ada aplikasi yang dapat menerima berkas PDF</string>
+    <string name="error_export_image_failed">Gagal menyimpan gambar: %1$s</string>
+    <string name="error_share_text_unavailable">Tidak ada aplikasi untuk membagikan teks</string>
+    <string name="error_open_link_unavailable">Tidak ada browser untuk membuka tautan</string>
+    <string name="error_folder_permission_failed">Folder tidak mendukung izin penyimpanan permanen. Pilih folder lain.</string>
     <string name="share_pdf_chooser_title">Bagikan PDF</string>
+    <string name="share_text_chooser_title">Bagikan teks</string>
+
+    <plurals name="msg_pages_added_plural">
+        <item quantity="one">%1$d halaman ditambahkan</item>
+        <item quantity="other">%1$d halaman ditambahkan</item>
+    </plurals>
+    <plurals name="msg_pages_ready_plural">
+        <item quantity="one">%1$d halaman siap disimpan</item>
+        <item quantity="other">%1$d halaman siap disimpan</item>
+    </plurals>
+    <string name="msg_doc_ready">Dokumen siap disimpan</string>
+    <string name="msg_scan_failed">Pemindaian gagal</string>
+    <string name="msg_filter_applied_all">Filter diterapkan ke semua halaman</string>
+    <string name="msg_no_pdf_to_save">Belum ada dokumen PDF untuk disimpan</string>
+    <string name="msg_saved_pdf">Tersimpan di %1$s sebagai %2$s</string>
+    <string name="msg_folder_inaccessible">Folder penyimpanan tidak dapat diakses. Pilih ulang folder di Pengaturan.</string>
+    <string name="msg_save_pdf_failed">Gagal menyimpan PDF: %1$s</string>
+    <string name="msg_no_pages_ocr">Tidak ada halaman untuk dipindai teks</string>
+    <string name="msg_ocr_page_label">Halaman %1$d</string>
+    <string name="msg_ocr_all_pages_label">Semua halaman (%1$d)</string>
+    <string name="msg_ocr_no_text_doc">Tidak ada teks terbaca pada dokumen</string>
+    <string name="msg_ocr_no_text_page">Tidak ada teks terbaca pada halaman %1$d</string>
+    <string name="msg_ocr_failed">OCR gagal: %1$s</string>
+    <string name="msg_generic_error">terjadi kesalahan</string>
+    <string name="msg_source_pdf_unreadable">File PDF hasil scan tidak dapat dibaca</string>
+    <string name="msg_create_file_failed">Gagal membuat entri file di %1$s</string>
+    <string name="msg_open_file_failed">Gagal membuka file tujuan di %1$s</string>
 
     <string name="settings_title">Pengaturan</string>
     <string name="settings_section_general">Umum</string>
@@ -109,11 +163,11 @@
     <string name="settings_version_format">v%1$s</string>
     <string name="settings_build_number">Nomor build</string>
     <string name="settings_license_label">Lisensi</string>
-    <string name="settings_license_value">MIT License</string>
-    <string name="settings_developer_name">Developer: zerabyte88</string>
+    <string name="settings_license_value">Lisensi MIT</string>
+    <string name="settings_developer_name">Pengembang: zerabyte88</string>
     <string name="settings_developer_handle">github.com/zerabyte88</string>
     <string name="settings_github_action">GitHub</string>
     <string name="license_dialog_title">Lisensi</string>
     <string name="license_version_format">v%1$s (%2$d)</string>
-    <string name="license_copyright">Copyright © 2026 zerabyte88\nDirilis di bawah Lisensi MIT.</string>
+    <string name="license_copyright">Hak cipta © 2026 zerabyte88\nDirilis di bawah Lisensi MIT.</string>
 </resources>

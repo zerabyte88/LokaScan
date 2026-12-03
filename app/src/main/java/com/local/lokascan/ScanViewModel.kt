@@ -1,13 +1,24 @@
 package com.local.lokascan
 
 import android.app.Application
+import android.content.ContentResolver
 import android.content.ContentValues
+import android.content.Context
 import android.net.Uri
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.provider.OpenableColumns
+import android.util.LruCache
+import androidx.annotation.PluralsRes
+import androidx.annotation.StringRes
+import androidx.compose.runtime.Immutable
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
+import java.io.File
 import java.io.IOException
 import java.io.OutputStream
 import java.time.LocalDateTime
@@ -16,10 +27,13 @@ import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 enum class PageFilter {
@@ -31,6 +45,7 @@ enum class PageFilter {
     WARM_PAPER,
 }
 
+@Immutable
 data class ScannedPage(
     val id: Long,
     val uri: Uri,
@@ -38,6 +53,7 @@ data class ScannedPage(
     val filter: PageFilter = PageFilter.ORIGINAL,
 )
 
+@Immutable
 data class ScanUiState(
     val language: AppLanguage = AppLanguage.ID,
     val themeMode: AppThemeMode = AppThemeMode.AUTO,
@@ -53,27 +69,83 @@ data class ScanUiState(
     val ocrPageLabel: String? = null,
     val isSavingPdf: Boolean = false,
     val isRunningOcr: Boolean = false,
+    val isExportingImage: Boolean = false,
+    val busyProgressCurrent: Int? = null,
+    val busyProgressTotal: Int? = null,
+    val canUndoDelete: Boolean = false,
     val statusMessage: String? = null,
+    val statusMessageId: Long = 0L,
     val errorMessage: String? = null,
 )
 
-class ScanViewModel(application: Application) : AndroidViewModel(application) {
+class ScanViewModel(
+    application: Application,
+    private val savedStateHandle: SavedStateHandle,
+) : AndroidViewModel(application) {
 
-    private val _uiState = MutableStateFlow(
-        ScanUiState(
-            language = AppPreferences.getLanguage(application),
-            themeMode = AppPreferences.getThemeMode(application),
-            saveLocation = AppPreferences.getSaveLocation(application),
-        ),
-    )
-    val uiState: StateFlow<ScanUiState> = _uiState.asStateFlow()
+    private sealed interface OcrLabelSource {
+        data class SinglePage(val pageNumber: Int) : OcrLabelSource
+        data class AllPages(val pageCount: Int) : OcrLabelSource
+    }
 
+    val thumbnailCache: LruCache<String, ImageBitmap> = object : LruCache<String, ImageBitmap>(
+        computeThumbnailCacheMaxSizeKb(Runtime.getRuntime().maxMemory()),
+    ) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int =
+            (value.asAndroidBitmap().allocationByteCount / 1024).coerceAtLeast(1)
+    }
+
+    private var savePdfJob: Job? = null
+    private var exportImageJob: Job? = null
     private var ocrJob: Job? = null
     private var nextPageId: Long = 1L
+    private var nextStatusId: Long = 0L
+    private var lastDeletedSnapshot: DeletedItemSnapshot<ScannedPage, Uri>? = null
+    private var lastOcrLabelSource: OcrLabelSource? = null
+
+    private val _uiState: MutableStateFlow<ScanUiState>
+    val uiState: StateFlow<ScanUiState>
+
+    init {
+        val initialState = restoreSessionState(application)
+        _uiState = MutableStateFlow(initialState)
+        uiState = _uiState.asStateFlow()
+        persistSessionState(initialState)
+    }
+
+    fun setPendingAppendScan(append: Boolean) {
+        savedStateHandle[KEY_PENDING_APPEND_SCAN] = append
+    }
+
+    fun consumePendingAppendScan(): Boolean {
+        val pending = savedStateHandle.get<Boolean>(KEY_PENDING_APPEND_SCAN) == true
+        savedStateHandle[KEY_PENDING_APPEND_SCAN] = false
+        return pending
+    }
 
     fun setLanguage(language: AppLanguage) {
         AppPreferences.setLanguage(getApplication(), language)
-        _uiState.update { it.copy(language = language) }
+        lastDeletedSnapshot = null
+        _uiState.update { current ->
+            val updatedOcrLabel = if (current.ocrPageLabel != null) {
+                when (val source = lastOcrLabelSource) {
+                    is OcrLabelSource.SinglePage ->
+                        localizedString(language, R.string.msg_ocr_page_label, source.pageNumber)
+                    is OcrLabelSource.AllPages ->
+                        localizedString(language, R.string.msg_ocr_all_pages_label, source.pageCount)
+                    null -> current.ocrPageLabel
+                }
+            } else {
+                null
+            }
+            current.copy(
+                language = language,
+                ocrPageLabel = updatedOcrLabel,
+                canUndoDelete = false,
+                statusMessage = null,
+                errorMessage = null,
+            )
+        }
     }
 
     fun setThemeMode(themeMode: AppThemeMode) {
@@ -108,11 +180,15 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
         if (append) {
             if (newPages.isEmpty()) return
             ocrJob?.cancel()
-            _uiState.update { current ->
-                val addedMsg = localized(
-                    lang = current.language,
-                    id = "${newPages.size} halaman ditambahkan",
-                    en = if (newPages.size == 1) "1 page added" else "${newPages.size} pages added",
+            ocrJob = null
+            lastDeletedSnapshot = null
+            lastOcrLabelSource = null
+            updateStateAndPersist { current ->
+                val addedMsg = localizedQuantityString(
+                    language = current.language,
+                    resId = R.plurals.msg_pages_added_plural,
+                    quantity = newPages.size,
+                    newPages.size,
                 )
                 current.copy(
                     pages = current.pages + newPages,
@@ -123,24 +199,33 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
                     ocrText = null,
                     ocrPageLabel = null,
                     isRunningOcr = false,
+                    busyProgressCurrent = null,
+                    busyProgressTotal = null,
+                    canUndoDelete = false,
                     statusMessage = addedMsg,
+                    statusMessageId = nextStatusMessageId(),
                     errorMessage = null,
                 )
             }
             return
         }
 
-        ocrJob?.cancel()
-        _uiState.update { current ->
+        cancelJobsSilently()
+        lastDeletedSnapshot = null
+        lastOcrLabelSource = null
+        thumbnailCache.evictAll()
+        updateStateAndPersist { current ->
             val message = when {
-                newPages.isNotEmpty() -> localized(
-                    lang = current.language,
-                    id = "${newPages.size} halaman siap disimpan",
-                    en = if (newPages.size == 1) "1 page ready to save" else "${newPages.size} pages ready to save",
+                newPages.isNotEmpty() -> localizedQuantityString(
+                    language = current.language,
+                    resId = R.plurals.msg_pages_ready_plural,
+                    quantity = newPages.size,
+                    newPages.size,
                 )
-                pdfUri != null -> localized(current.language, "Dokumen siap disimpan", "Document ready to save")
+                pdfUri != null -> localizedString(current.language, R.string.msg_doc_ready)
                 else -> null
             }
+            val msgId = if (message != null) nextStatusMessageId() else nextStatusId
             ScanUiState(
                 language = current.language,
                 themeMode = current.themeMode,
@@ -149,13 +234,14 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
                 sourcePdfUri = pdfUri,
                 hasEdits = false,
                 statusMessage = message,
+                statusMessageId = msgId,
             )
         }
     }
 
     fun onScanError(message: String) {
         val lang = _uiState.value.language
-        val fallback = localized(lang, "Pemindaian gagal", "Scan failed")
+        val fallback = localizedString(lang, R.string.msg_scan_failed)
         _uiState.update {
             it.copy(
                 errorMessage = message.trim().ifBlank { fallback },
@@ -164,15 +250,16 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectPage(pageId: Long?) {
-        _uiState.update { current ->
+        updateStateAndPersist { current ->
             val validId = pageId?.takeIf { id -> current.pages.any { it.id == id } }
             current.copy(selectedPageId = validId)
         }
     }
 
     fun rotatePage(pageId: Long, deltaDegrees: Int = 90) {
-        _uiState.update { current ->
-            if (current.pages.none { it.id == pageId }) return@update current
+        updateStateAndPersist { current ->
+            if (current.pages.none { it.id == pageId }) return@updateStateAndPersist current
+            lastDeletedSnapshot = null
             val updatedPages = current.pages.map { page ->
                 if (page.id == pageId) {
                     page.copy(
@@ -190,14 +277,18 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
                 savedDownloadUri = null,
                 savedFileName = null,
                 savedLocationLabel = null,
+                canUndoDelete = false,
+                statusMessage = if (current.canUndoDelete) null else current.statusMessage,
             )
         }
     }
 
     fun setPageFilter(pageId: Long, filter: PageFilter) {
-        _uiState.update { current ->
-            val target = current.pages.firstOrNull { it.id == pageId } ?: return@update current
-            if (target.filter == filter) return@update current
+        updateStateAndPersist { current ->
+            val target = current.pages.firstOrNull { it.id == pageId }
+                ?: return@updateStateAndPersist current
+            if (target.filter == filter) return@updateStateAndPersist current
+            lastDeletedSnapshot = null
             val updatedPages = current.pages.map { page ->
                 if (page.id == pageId) page.copy(filter = filter) else page
             }
@@ -207,20 +298,20 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
                 savedDownloadUri = null,
                 savedFileName = null,
                 savedLocationLabel = null,
+                canUndoDelete = false,
+                statusMessage = if (current.canUndoDelete) null else current.statusMessage,
             )
         }
     }
 
     fun applyFilterToAllPages(filter: PageFilter) {
-        _uiState.update { current ->
-            if (current.pages.isEmpty()) return@update current
+        updateStateAndPersist { current ->
+            if (current.pages.isEmpty()) return@updateStateAndPersist current
+            lastDeletedSnapshot = null
             val updatedPages = applyFilterToPages(current.pages, filter)
             val changed = updatedPages !== current.pages
-            val message = localized(
-                current.language,
-                "Filter diterapkan ke semua halaman",
-                "Filter applied to all pages",
-            )
+            val message = localizedString(current.language, R.string.msg_filter_applied_all)
+            val msgId = nextStatusMessageId()
             if (changed) {
                 current.copy(
                     pages = updatedPages,
@@ -228,12 +319,16 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
                     savedDownloadUri = null,
                     savedFileName = null,
                     savedLocationLabel = null,
+                    canUndoDelete = false,
                     statusMessage = message,
+                    statusMessageId = msgId,
                     errorMessage = null,
                 )
             } else {
                 current.copy(
+                    canUndoDelete = false,
                     statusMessage = message,
+                    statusMessageId = msgId,
                     errorMessage = null,
                 )
             }
@@ -242,61 +337,120 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
 
     fun movePage(pageId: Long, delta: Int) {
         if (delta == 0) return
-        _uiState.update { current ->
+        updateStateAndPersist { current ->
             val index = current.pages.indexOfFirst { it.id == pageId }
-            if (index < 0) return@update current
+            if (index < 0) return@updateStateAndPersist current
             val reordered = reorderList(current.pages, index, index + delta)
-            if (reordered === current.pages) return@update current
+            if (reordered === current.pages) return@updateStateAndPersist current
+            lastDeletedSnapshot = null
             current.copy(
                 pages = reordered,
                 hasEdits = true,
                 savedDownloadUri = null,
                 savedFileName = null,
                 savedLocationLabel = null,
+                canUndoDelete = false,
+                statusMessage = if (current.canUndoDelete) null else current.statusMessage,
             )
         }
     }
 
     fun reorderPage(fromIndex: Int, toIndex: Int) {
         if (fromIndex == toIndex) return
-        _uiState.update { current ->
+        updateStateAndPersist { current ->
             val reordered = reorderList(current.pages, fromIndex, toIndex)
-            if (reordered === current.pages) return@update current
+            if (reordered === current.pages) return@updateStateAndPersist current
+            lastDeletedSnapshot = null
             current.copy(
                 pages = reordered,
                 hasEdits = true,
                 savedDownloadUri = null,
                 savedFileName = null,
                 savedLocationLabel = null,
+                canUndoDelete = false,
+                statusMessage = if (current.canUndoDelete) null else current.statusMessage,
             )
         }
     }
 
     fun deletePage(pageId: Long) {
         var clearedAll = false
-        _uiState.update { current ->
-            if (current.pages.none { it.id == pageId }) return@update current
-            val remaining = current.pages.filterNot { it.id == pageId }
-            if (remaining.isEmpty()) {
+        updateStateAndPersist { current ->
+            val result = deleteItemWithSnapshot(
+                items = current.pages,
+                predicate = { it.id == pageId },
+                sourcePdfUri = current.sourcePdfUri,
+                hasEdits = current.hasEdits,
+                savedDownloadUri = current.savedDownloadUri,
+                savedFileName = current.savedFileName,
+                savedLocationLabel = current.savedLocationLabel,
+            ) ?: return@updateStateAndPersist current
+
+            lastDeletedSnapshot = result.snapshot
+            val formattedPageNumber = formatTwoDigitPageNumber(result.snapshot.index + 1)
+            val deletedMsg = localizedString(
+                current.language,
+                R.string.status_page_deleted,
+                formattedPageNumber,
+            )
+            val msgId = nextStatusMessageId()
+
+            if (result.clearedAll) {
                 clearedAll = true
+                lastOcrLabelSource = null
                 ScanUiState(
                     language = current.language,
                     themeMode = current.themeMode,
                     saveLocation = current.saveLocation,
+                    canUndoDelete = true,
+                    statusMessage = deletedMsg,
+                    statusMessageId = msgId,
+                    errorMessage = current.errorMessage,
                 )
             } else {
                 current.copy(
-                    pages = remaining,
+                    pages = result.remaining,
                     selectedPageId = if (current.selectedPageId == pageId) null else current.selectedPageId,
                     hasEdits = true,
                     savedDownloadUri = null,
                     savedFileName = null,
                     savedLocationLabel = null,
+                    canUndoDelete = true,
+                    statusMessage = deletedMsg,
+                    statusMessageId = msgId,
                 )
             }
         }
         if (clearedAll) {
-            ocrJob?.cancel()
+            cancelJobsSilently()
+        }
+    }
+
+    fun undoDeletePage() {
+        val snapshot = lastDeletedSnapshot
+        if (snapshot == null) {
+            consumeStatusMessage()
+            return
+        }
+        lastDeletedSnapshot = null
+        updateStateAndPersist { current ->
+            val restoredPages = restoreItemAtIndex(
+                items = current.pages,
+                item = snapshot.item,
+                originalIndex = snapshot.index,
+            )
+            val restoredMsg = localizedString(current.language, R.string.status_page_restored)
+            current.copy(
+                pages = restoredPages,
+                sourcePdfUri = snapshot.previousSourcePdfUri,
+                hasEdits = snapshot.previousHasEdits,
+                savedDownloadUri = snapshot.previousSavedDownloadUri,
+                savedFileName = snapshot.previousSavedFileName,
+                savedLocationLabel = snapshot.previousSavedLocationLabel,
+                canUndoDelete = false,
+                statusMessage = restoredMsg,
+                statusMessageId = nextStatusMessageId(),
+            )
         }
     }
 
@@ -304,7 +458,7 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
 
     fun savePdf(rawName: String, quality: PdfQuality = PdfQuality.STANDARD) {
         val snapshot = _uiState.value
-        if (snapshot.isSavingPdf) return
+        if (snapshot.isSavingPdf || snapshot.isExportingImage || snapshot.isRunningOcr) return
         val lang = snapshot.language
 
         val canCopySourcePdf = when {
@@ -315,25 +469,26 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
         if (!canCopySourcePdf && snapshot.pages.isEmpty()) {
             _uiState.update {
                 it.copy(
-                    errorMessage = localized(
-                        lang,
-                        "Belum ada dokumen PDF untuk disimpan",
-                        "No PDF document to save",
-                    ),
+                    errorMessage = localizedString(lang, R.string.msg_no_pdf_to_save),
                 )
             }
             return
         }
 
+        lastDeletedSnapshot = null
         _uiState.update {
             it.copy(
                 isSavingPdf = true,
+                busyProgressCurrent = null,
+                busyProgressTotal = null,
+                canUndoDelete = false,
                 statusMessage = null,
                 errorMessage = null,
             )
         }
 
-        viewModelScope.launch(Dispatchers.IO) {
+        savePdfJob = viewModelScope.launch(Dispatchers.IO) {
+            val currentJob = coroutineContext[Job]
             val fileName = sanitizePdfFileName(rawName, currentTimestamp())
             val app = getApplication<Application>()
             val resolver = app.contentResolver
@@ -344,14 +499,20 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
                 if (canCopySourcePdf) {
                     val sourceUri = snapshot.sourcePdfUri!!
                     resolver.openInputStream(sourceUri)?.use { input ->
-                        input.copyTo(output)
+                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                        while (true) {
+                            if (!isActive) {
+                                throw CancellationException("PDF export cancelled")
+                            }
+                            val bytesRead = input.read(buffer)
+                            if (bytesRead < 0) break
+                            if (bytesRead > 0) {
+                                output.write(buffer, 0, bytesRead)
+                            }
+                        }
                         output.flush()
                     } ?: throw IOException(
-                        localized(
-                            lang,
-                            "File PDF hasil scan tidak dapat dibaca",
-                            "Scanned PDF file cannot be read",
-                        ),
+                        localizedString(lang, R.string.msg_source_pdf_unreadable),
                     )
                 } else {
                     PageImageProcessor.writePdfToStream(
@@ -359,6 +520,17 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
                         pages = snapshot.pages,
                         outputStream = output,
                         quality = quality,
+                        language = lang,
+                        onPageProgress = { current, total ->
+                            _uiState.update { state ->
+                                if (state.isSavingPdf) {
+                                    applyProgressUpdate(state, current, total)
+                                } else {
+                                    state
+                                }
+                            }
+                        },
+                        isCancelled = { !isActive },
                     )
                 }
             }
@@ -389,24 +561,17 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         val targetUri = resolver.insert(collection, pendingValues)
                             ?: throw IOException(
-                                localized(
-                                    lang,
-                                    "Gagal membuat entri file di $locationLabel",
-                                    "Failed to create file in $locationLabel",
-                                ),
+                                localizedString(lang, R.string.msg_create_file_failed, locationLabel),
                             )
                         createdMediaStoreUri = targetUri
 
                         resolver.openOutputStream(targetUri)?.use { output ->
                             writePdfContent(output)
                         } ?: throw IOException(
-                            localized(
-                                lang,
-                                "Gagal membuka file tujuan di $locationLabel",
-                                "Failed to open target file in $locationLabel",
-                            ),
+                            localizedString(lang, R.string.msg_open_file_failed, locationLabel),
                         )
 
+                        coroutineContext.ensureActive()
                         val publishValues = ContentValues().apply {
                             put(MediaStore.MediaColumns.IS_PENDING, 0)
                         }
@@ -436,28 +601,31 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
                         resolver.openOutputStream(createdUri)?.use { output ->
                             writePdfContent(output)
                         } ?: throw IOException(
-                            localized(
-                                lang,
-                                "Gagal membuka file tujuan di $locationLabel",
-                                "Failed to open target file in $locationLabel",
-                            ),
+                            localizedString(lang, R.string.msg_open_file_failed, locationLabel),
                         )
+                        coroutineContext.ensureActive()
                         createdUri
                     }
                 }
 
+                val actualFileName = resolveDisplayName(resolver, savedUri, fileName)
+                coroutineContext.ensureActive()
                 _uiState.update { current ->
                     val activeLang = current.language
                     current.copy(
                         savedDownloadUri = savedUri,
-                        savedFileName = fileName,
+                        savedFileName = actualFileName,
                         savedLocationLabel = locationLabel,
                         isSavingPdf = false,
-                        statusMessage = localized(
+                        busyProgressCurrent = null,
+                        busyProgressTotal = null,
+                        statusMessage = localizedString(
                             activeLang,
-                            "Tersimpan di $locationLabel sebagai $fileName",
-                            "Saved to $locationLabel as $fileName",
+                            R.string.msg_saved_pdf,
+                            locationLabel,
+                            actualFileName,
                         ),
+                        statusMessageId = nextStatusMessageId(),
                         errorMessage = null,
                     )
                 }
@@ -467,10 +635,11 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
                     val activeLang = current.language
                     current.copy(
                         isSavingPdf = false,
-                        errorMessage = localized(
+                        busyProgressCurrent = null,
+                        busyProgressTotal = null,
+                        errorMessage = localizedString(
                             activeLang,
-                            "Folder penyimpanan tidak dapat diakses. Pilih ulang folder di Pengaturan.",
-                            "Save folder cannot be accessed. Please re-select the folder in Settings.",
+                            R.string.msg_folder_inaccessible,
                         ),
                     )
                 }
@@ -479,16 +648,135 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
                 if (e is CancellationException) throw e
                 _uiState.update { current ->
                     val activeLang = current.language
-                    val detail = e.localizedMessage
-                        ?: localized(activeLang, "terjadi kesalahan", "an error occurred")
+                    val detail = e.localizedMessage?.takeIf { it.isNotBlank() }
+                        ?: localizedString(activeLang, R.string.msg_generic_error)
                     current.copy(
                         isSavingPdf = false,
-                        errorMessage = localized(
+                        busyProgressCurrent = null,
+                        busyProgressTotal = null,
+                        errorMessage = localizedString(
                             activeLang,
-                            "Gagal menyimpan PDF: $detail",
-                            "Failed to save PDF: $detail",
+                            R.string.msg_save_pdf_failed,
+                            detail,
                         ),
                     )
+                }
+            } finally {
+                if (savePdfJob === currentJob) {
+                    savePdfJob = null
+                }
+            }
+        }
+    }
+
+    fun exportPageAsJpeg(pageId: Long) {
+        val snapshot = _uiState.value
+        if (snapshot.isSavingPdf || snapshot.isExportingImage || snapshot.isRunningOcr) return
+        val pageIndex = snapshot.pages.indexOfFirst { it.id == pageId }
+        if (pageIndex < 0) return
+        val targetPage = snapshot.pages[pageIndex]
+        val lang = snapshot.language
+
+        lastDeletedSnapshot = null
+        _uiState.update {
+            it.copy(
+                isExportingImage = true,
+                busyProgressCurrent = null,
+                busyProgressTotal = null,
+                canUndoDelete = false,
+                statusMessage = null,
+                errorMessage = null,
+            )
+        }
+
+        exportImageJob = viewModelScope.launch(Dispatchers.IO) {
+            val currentJob = coroutineContext[Job]
+            val app = getApplication<Application>()
+            val resolver = app.contentResolver
+            val fileName = defaultJpegFileName(currentTimestamp(), pageIndex + 1)
+            val picturesLocation = "${Environment.DIRECTORY_PICTURES}/LokaScan"
+            var createdImageUri: Uri? = null
+
+            fun cleanupPartialImage() {
+                createdImageUri?.let { uri ->
+                    runCatching { resolver.delete(uri, null, null) }
+                }
+            }
+
+            try {
+                coroutineContext.ensureActive()
+                val pendingValues = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, picturesLocation)
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+                val targetUri = resolver.insert(
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    pendingValues,
+                ) ?: throw IOException(
+                    localizedString(lang, R.string.msg_create_file_failed, picturesLocation),
+                )
+                createdImageUri = targetUri
+
+                resolver.openOutputStream(targetUri)?.use { output ->
+                    coroutineContext.ensureActive()
+                    val written = PageImageProcessor.writePageAsJpegToStream(
+                        context = app,
+                        page = targetPage,
+                        outputStream = output,
+                    )
+                    if (!written) {
+                        throw IOException(localizedString(lang, R.string.msg_generic_error))
+                    }
+                    output.flush()
+                } ?: throw IOException(
+                    localizedString(lang, R.string.msg_open_file_failed, picturesLocation),
+                )
+
+                coroutineContext.ensureActive()
+                val publishValues = ContentValues().apply {
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                }
+                resolver.update(targetUri, publishValues, null, null)
+
+                val actualFileName = resolveDisplayName(resolver, targetUri, fileName)
+                coroutineContext.ensureActive()
+                _uiState.update { current ->
+                    current.copy(
+                        isExportingImage = false,
+                        busyProgressCurrent = null,
+                        busyProgressTotal = null,
+                        statusMessage = localizedString(
+                            current.language,
+                            R.string.status_image_saved,
+                            actualFileName,
+                        ),
+                        statusMessageId = nextStatusMessageId(),
+                        errorMessage = null,
+                    )
+                }
+            } catch (e: Throwable) {
+                cleanupPartialImage()
+                if (e is CancellationException) throw e
+                _uiState.update { current ->
+                    val activeLang = current.language
+                    val detail = e.localizedMessage?.takeIf { it.isNotBlank() }
+                        ?: localizedString(activeLang, R.string.msg_generic_error)
+                    current.copy(
+                        isExportingImage = false,
+                        busyProgressCurrent = null,
+                        busyProgressTotal = null,
+                        errorMessage = localizedString(
+                            activeLang,
+                            R.string.error_export_image_failed,
+                            detail,
+                        ),
+                    )
+                }
+            } finally {
+                if (exportImageJob === currentJob) {
+                    exportImageJob = null
                 }
             }
         }
@@ -496,55 +784,71 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
 
     fun runOcrAllPages() {
         val snapshot = _uiState.value
+        if (snapshot.isSavingPdf || snapshot.isExportingImage) return
         val pages = snapshot.pages
         if (pages.isEmpty()) {
             _uiState.update {
                 it.copy(
-                    errorMessage = localized(
-                        snapshot.language,
-                        "Tidak ada halaman untuk dipindai teks",
-                        "No pages available for text extraction",
-                    ),
+                    errorMessage = localizedString(snapshot.language, R.string.msg_no_pages_ocr),
                 )
             }
             return
         }
 
         ocrJob?.cancel()
+        lastDeletedSnapshot = null
         _uiState.update {
             it.copy(
                 isRunningOcr = true,
+                busyProgressCurrent = null,
+                busyProgressTotal = null,
+                canUndoDelete = false,
                 statusMessage = null,
                 errorMessage = null,
             )
         }
 
         ocrJob = viewModelScope.launch {
+            val currentJob = coroutineContext[Job]
             try {
-                val extracted = OcrEngine.extractAllScannedPages(getApplication(), pages)
+                val extracted = OcrEngine.extractAllScannedPages(
+                    context = getApplication(),
+                    pages = pages,
+                    language = snapshot.language,
+                    onPageProgress = { current, total ->
+                        _uiState.update { state ->
+                            if (state.isRunningOcr) {
+                                applyProgressUpdate(state, current, total)
+                            } else {
+                                state
+                            }
+                        }
+                    },
+                )
+                coroutineContext.ensureActive()
                 _uiState.update { current ->
                     val activeLang = current.language
-                    val label = if (pages.size == 1) {
-                        localized(activeLang, "Halaman 1", "Page 1")
-                    } else {
-                        localized(
-                            activeLang,
-                            "Semua halaman (${pages.size})",
-                            "All pages (${pages.size})",
-                        )
-                    }
                     if (extracted.isBlank()) {
+                        lastOcrLabelSource = null
                         current.copy(
                             isRunningOcr = false,
-                            statusMessage = localized(
-                                activeLang,
-                                "Tidak ada teks terbaca pada dokumen",
-                                "No text detected in document",
-                            ),
+                            busyProgressCurrent = null,
+                            busyProgressTotal = null,
+                            statusMessage = localizedString(activeLang, R.string.msg_ocr_no_text_doc),
+                            statusMessageId = nextStatusMessageId(),
                         )
                     } else {
+                        val label = if (pages.size == 1) {
+                            lastOcrLabelSource = OcrLabelSource.SinglePage(1)
+                            localizedString(activeLang, R.string.msg_ocr_page_label, 1)
+                        } else {
+                            lastOcrLabelSource = OcrLabelSource.AllPages(pages.size)
+                            localizedString(activeLang, R.string.msg_ocr_all_pages_label, pages.size)
+                        }
                         current.copy(
                             isRunningOcr = false,
+                            busyProgressCurrent = null,
+                            busyProgressTotal = null,
                             ocrText = extracted,
                             ocrPageLabel = label,
                         )
@@ -555,59 +859,76 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: Exception) {
                 _uiState.update { current ->
                     val activeLang = current.language
-                    val detail = e.localizedMessage
-                        ?: localized(activeLang, "terjadi kesalahan", "an error occurred")
+                    val detail = e.localizedMessage?.takeIf { it.isNotBlank() }
+                        ?: localizedString(activeLang, R.string.msg_generic_error)
                     current.copy(
                         isRunningOcr = false,
-                        errorMessage = localized(
-                            activeLang,
-                            "OCR gagal: $detail",
-                            "OCR failed: $detail",
-                        ),
+                        busyProgressCurrent = null,
+                        busyProgressTotal = null,
+                        errorMessage = localizedString(activeLang, R.string.msg_ocr_failed, detail),
                     )
+                }
+            } finally {
+                if (ocrJob === currentJob) {
+                    ocrJob = null
                 }
             }
         }
     }
 
     fun runOcrSinglePage(pageId: Long) {
-        val pages = _uiState.value.pages
+        val snapshot = _uiState.value
+        if (snapshot.isSavingPdf || snapshot.isExportingImage) return
+        val pages = snapshot.pages
         val pageIndex = pages.indexOfFirst { it.id == pageId }
         if (pageIndex < 0) return
         val targetPage = pages[pageIndex]
 
         ocrJob?.cancel()
+        lastDeletedSnapshot = null
         _uiState.update {
             it.copy(
                 isRunningOcr = true,
+                busyProgressCurrent = null,
+                busyProgressTotal = null,
+                canUndoDelete = false,
                 statusMessage = null,
                 errorMessage = null,
             )
         }
 
         ocrJob = viewModelScope.launch {
+            val currentJob = coroutineContext[Job]
             try {
                 val extracted = OcrEngine.extractPage(getApplication(), targetPage)
+                coroutineContext.ensureActive()
                 val pageNumber = pageIndex + 1
                 _uiState.update { current ->
                     val activeLang = current.language
                     if (extracted.isBlank()) {
+                        lastOcrLabelSource = null
                         current.copy(
                             isRunningOcr = false,
-                            statusMessage = localized(
+                            busyProgressCurrent = null,
+                            busyProgressTotal = null,
+                            statusMessage = localizedString(
                                 activeLang,
-                                "Tidak ada teks terbaca pada halaman $pageNumber",
-                                "No text detected on page $pageNumber",
+                                R.string.msg_ocr_no_text_page,
+                                pageNumber,
                             ),
+                            statusMessageId = nextStatusMessageId(),
                         )
                     } else {
+                        lastOcrLabelSource = OcrLabelSource.SinglePage(pageNumber)
                         current.copy(
                             isRunningOcr = false,
+                            busyProgressCurrent = null,
+                            busyProgressTotal = null,
                             ocrText = extracted,
-                            ocrPageLabel = localized(
+                            ocrPageLabel = localizedString(
                                 activeLang,
-                                "Halaman $pageNumber",
-                                "Page $pageNumber",
+                                R.string.msg_ocr_page_label,
+                                pageNumber,
                             ),
                         )
                     }
@@ -617,18 +938,41 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: Exception) {
                 _uiState.update { current ->
                     val activeLang = current.language
-                    val detail = e.localizedMessage
-                        ?: localized(activeLang, "terjadi kesalahan", "an error occurred")
+                    val detail = e.localizedMessage?.takeIf { it.isNotBlank() }
+                        ?: localizedString(activeLang, R.string.msg_generic_error)
                     current.copy(
                         isRunningOcr = false,
-                        errorMessage = localized(
-                            activeLang,
-                            "OCR gagal: $detail",
-                            "OCR failed: $detail",
-                        ),
+                        busyProgressCurrent = null,
+                        busyProgressTotal = null,
+                        errorMessage = localizedString(activeLang, R.string.msg_ocr_failed, detail),
                     )
                 }
+            } finally {
+                if (ocrJob === currentJob) {
+                    ocrJob = null
+                }
             }
+        }
+    }
+
+    fun cancelActiveTask() {
+        val snapshot = _uiState.value
+        val hasActiveTask = snapshot.isSavingPdf ||
+            snapshot.isRunningOcr ||
+            snapshot.isExportingImage ||
+            savePdfJob?.isActive == true ||
+            ocrJob?.isActive == true ||
+            exportImageJob?.isActive == true
+        if (!hasActiveTask) return
+
+        cancelJobsSilently()
+        lastDeletedSnapshot = null
+        _uiState.update { current ->
+            applyCancelActiveTaskState(
+                state = current,
+                cancelledMessage = localizedString(current.language, R.string.status_task_cancelled),
+                nextMessageId = nextStatusMessageId(),
+            )
         }
     }
 
@@ -637,33 +981,191 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun dismissOcrSheet() {
+        lastOcrLabelSource = null
         _uiState.update { it.copy(ocrText = null, ocrPageLabel = null) }
     }
 
     fun clearSession() {
-        ocrJob?.cancel()
-        _uiState.update {
+        cancelJobsSilently()
+        lastDeletedSnapshot = null
+        lastOcrLabelSource = null
+        nextPageId = 1L
+        thumbnailCache.evictAll()
+        updateStateAndPersist { current ->
             ScanUiState(
-                language = it.language,
-                themeMode = it.themeMode,
-                saveLocation = it.saveLocation,
+                language = current.language,
+                themeMode = current.themeMode,
+                saveLocation = current.saveLocation,
+                statusMessageId = nextStatusId,
             )
         }
     }
 
-    fun consumeMessages() {
-        _uiState.update { it.copy(statusMessage = null, errorMessage = null) }
+    fun consumeStatusMessage() {
+        lastDeletedSnapshot = null
+        _uiState.update(::applyConsumeStatusMessage)
     }
+
+    fun consumeErrorMessage() {
+        _uiState.update(::applyConsumeErrorMessage)
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        thumbnailCache.evictAll()
+    }
+
+    private fun cancelJobsSilently() {
+        savePdfJob?.cancel()
+        savePdfJob = null
+        exportImageJob?.cancel()
+        exportImageJob = null
+        ocrJob?.cancel()
+        ocrJob = null
+    }
+
+    private fun nextStatusMessageId(): Long = ++nextStatusId
+
+    private inline fun updateStateAndPersist(transform: (ScanUiState) -> ScanUiState) {
+        val updated = _uiState.updateAndGet(transform)
+        persistSessionState(updated)
+    }
+
+    private fun restoreSessionState(application: Application): ScanUiState {
+        val language = AppPreferences.getLanguage(application)
+        val themeMode = AppPreferences.getThemeMode(application)
+        val saveLocation = AppPreferences.getSaveLocation(application)
+
+        val savedRecords = deserializePageRecords(
+            savedStateHandle.get<List<String>>(KEY_PAGES),
+        )
+        val restoredPages = savedRecords.mapNotNull { record ->
+            val uri = runCatching { Uri.parse(record.uriString) }.getOrNull() ?: return@mapNotNull null
+            if (!isUriReadable(application, uri)) return@mapNotNull null
+            ScannedPage(
+                id = record.id,
+                uri = uri,
+                rotationDegrees = record.rotationDegrees,
+                filter = record.filter,
+            )
+        }
+        val restoredSourcePdfUri = savedStateHandle.get<String>(KEY_SOURCE_PDF_URI)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { raw -> runCatching { Uri.parse(raw) }.getOrNull() }
+            ?.takeIf { isUriReadable(application, it) }
+
+        val hasSession = restoredPages.isNotEmpty() || restoredSourcePdfUri != null
+        val restoredHasEdits = if (hasSession) {
+            savedStateHandle.get<Boolean>(KEY_HAS_EDITS) == true ||
+                restoredPages.size != savedRecords.size
+        } else {
+            false
+        }
+        val restoredSelectedPageId = savedStateHandle.get<Long>(KEY_SELECTED_PAGE_ID)
+            ?.takeIf { id -> restoredPages.any { it.id == id } }
+
+        nextPageId = resolveRestoredNextPageId(
+            savedNextPageId = savedStateHandle.get<Long>(KEY_NEXT_PAGE_ID),
+            restoredPageIds = restoredPages.map { it.id },
+        )
+
+        return ScanUiState(
+            language = language,
+            themeMode = themeMode,
+            saveLocation = saveLocation,
+            pages = restoredPages,
+            selectedPageId = restoredSelectedPageId,
+            sourcePdfUri = restoredSourcePdfUri,
+            hasEdits = restoredHasEdits,
+        )
+    }
+
+    private fun persistSessionState(state: ScanUiState) {
+        val records = state.pages.map { page ->
+            PersistedPageRecord(
+                id = page.id,
+                uriString = page.uri.toString(),
+                rotationDegrees = page.rotationDegrees,
+                filter = page.filter,
+            )
+        }
+        savedStateHandle[KEY_PAGES] = serializePageRecords(records)
+        savedStateHandle[KEY_SOURCE_PDF_URI] = state.sourcePdfUri?.toString()
+        savedStateHandle[KEY_HAS_EDITS] = state.hasEdits
+        savedStateHandle[KEY_SELECTED_PAGE_ID] = state.selectedPageId
+        savedStateHandle[KEY_NEXT_PAGE_ID] = nextPageId
+    }
+
+    private fun isUriReadable(context: Context, uri: Uri): Boolean {
+        val contentReadable = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { true } ?: false
+        }.getOrDefault(false)
+        if (contentReadable) return true
+
+        if (uri.scheme == "file") {
+            val file = uri.path?.let(::File)
+            return file != null && file.isFile && file.canRead()
+        }
+        return false
+    }
+
+    private fun resolveDisplayName(
+        resolver: ContentResolver,
+        uri: Uri,
+        fallback: String,
+    ): String = runCatching {
+        resolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (nameIndex >= 0 && cursor.moveToFirst()) {
+                cursor.getString(nameIndex)?.trim()?.takeIf { it.isNotEmpty() }
+            } else {
+                null
+            }
+        }
+    }.getOrNull() ?: fallback
 
     private fun currentTimestamp(): String =
         LocalDateTime.now().format(TIMESTAMP_FORMATTER)
 
-    private fun localized(lang: AppLanguage, id: String, en: String): String =
-        if (lang == AppLanguage.EN) en else id
+    private fun localizedContext(language: AppLanguage): Context =
+        AppPreferences.createLocalizedContext(getApplication(), language)
+
+    private fun localizedString(
+        language: AppLanguage,
+        @StringRes resId: Int,
+        vararg formatArgs: Any,
+    ): String {
+        val ctx = localizedContext(language)
+        return if (formatArgs.isEmpty()) {
+            ctx.getString(resId)
+        } else {
+            ctx.getString(resId, *formatArgs)
+        }
+    }
+
+    private fun localizedQuantityString(
+        language: AppLanguage,
+        @PluralsRes resId: Int,
+        quantity: Int,
+        vararg formatArgs: Any,
+    ): String = localizedContext(language).resources.getQuantityString(resId, quantity, *formatArgs)
 
     companion object {
         private val TIMESTAMP_FORMATTER: DateTimeFormatter =
             DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss", Locale.US)
+
+        private const val KEY_PAGES = "session_pages"
+        private const val KEY_SOURCE_PDF_URI = "session_source_pdf_uri"
+        private const val KEY_HAS_EDITS = "session_has_edits"
+        private const val KEY_SELECTED_PAGE_ID = "session_selected_page_id"
+        private const val KEY_NEXT_PAGE_ID = "session_next_page_id"
+        private const val KEY_PENDING_APPEND_SCAN = "pending_append_scan"
     }
 }
 
@@ -685,13 +1187,155 @@ fun sanitizePdfFileName(raw: String, fallbackTimestamp: String): String {
     return "$safeBase.pdf"
 }
 
-fun formatOcrPages(pageTexts: List<String>): String {
+internal fun defaultJpegFileName(timestamp: String, pageNumber: Int): String {
+    val safePage = formatTwoDigitPageNumber(pageNumber)
+    return "LokaScan_${timestamp}_p$safePage.jpg"
+}
+
+internal fun formatTwoDigitPageNumber(pageNumber: Int): String =
+    pageNumber.coerceAtLeast(1).toString().padStart(2, '0')
+
+internal fun computeThumbnailCacheMaxSizeKb(maxMemoryBytes: Long): Int {
+    val sixteenthKb = (maxMemoryBytes / 1024L / 16L)
+        .coerceIn(0L, Int.MAX_VALUE.toLong())
+        .toInt()
+    return minOf(16 * 1024, sixteenthKb.coerceAtLeast(4 * 1024))
+}
+
+internal data class PersistedPageRecord(
+    val id: Long,
+    val uriString: String,
+    val rotationDegrees: Int,
+    val filter: PageFilter,
+)
+
+internal fun serializePageRecords(records: List<PersistedPageRecord>): ArrayList<String> =
+    ArrayList(
+        records.map { record ->
+            val normalizedRotation = PageImageProcessor.normalizeRotation(record.rotationDegrees)
+            "${record.id}|$normalizedRotation|${record.filter.name}|${record.uriString}"
+        },
+    )
+
+internal fun deserializePageRecords(encoded: List<String>?): List<PersistedPageRecord> {
+    if (encoded.isNullOrEmpty()) return emptyList()
+    return encoded.mapNotNull { entry ->
+        val parts = entry.split('|', limit = 4)
+        if (parts.size != 4) return@mapNotNull null
+        val id = parts[0].toLongOrNull() ?: return@mapNotNull null
+        val rotation = parts[1].toIntOrNull()?.let(PageImageProcessor::normalizeRotation) ?: 0
+        val filter = PageFilter.entries.firstOrNull { it.name == parts[2] } ?: PageFilter.ORIGINAL
+        val uriString = parts[3].trim()
+        if (uriString.isEmpty()) return@mapNotNull null
+        PersistedPageRecord(
+            id = id,
+            uriString = uriString,
+            rotationDegrees = rotation,
+            filter = filter,
+        )
+    }
+}
+
+internal fun resolveRestoredNextPageId(
+    savedNextPageId: Long?,
+    restoredPageIds: List<Long>,
+): Long {
+    val maxId = restoredPageIds.maxOrNull() ?: 0L
+    val candidate = savedNextPageId ?: 1L
+    return maxOf(1L, candidate, maxId + 1L)
+}
+
+internal data class DeletedItemSnapshot<T, U>(
+    val item: T,
+    val index: Int,
+    val previousSourcePdfUri: U?,
+    val previousHasEdits: Boolean,
+    val previousSavedDownloadUri: U?,
+    val previousSavedFileName: String?,
+    val previousSavedLocationLabel: String?,
+)
+
+internal data class DeleteResult<T, U>(
+    val remaining: List<T>,
+    val snapshot: DeletedItemSnapshot<T, U>,
+    val clearedAll: Boolean,
+)
+
+internal fun <T, U> deleteItemWithSnapshot(
+    items: List<T>,
+    predicate: (T) -> Boolean,
+    sourcePdfUri: U?,
+    hasEdits: Boolean,
+    savedDownloadUri: U?,
+    savedFileName: String?,
+    savedLocationLabel: String?,
+): DeleteResult<T, U>? {
+    val index = items.indexOfFirst(predicate)
+    if (index < 0) return null
+    val removed = items[index]
+    val remaining = items.toMutableList().apply { removeAt(index) }
+    return DeleteResult(
+        remaining = remaining,
+        snapshot = DeletedItemSnapshot(
+            item = removed,
+            index = index,
+            previousSourcePdfUri = sourcePdfUri,
+            previousHasEdits = hasEdits,
+            previousSavedDownloadUri = savedDownloadUri,
+            previousSavedFileName = savedFileName,
+            previousSavedLocationLabel = savedLocationLabel,
+        ),
+        clearedAll = remaining.isEmpty(),
+    )
+}
+
+internal fun <T> restoreItemAtIndex(
+    items: List<T>,
+    item: T,
+    originalIndex: Int,
+): List<T> {
+    val targetIndex = originalIndex.coerceIn(0, items.size)
+    return items.toMutableList().apply { add(targetIndex, item) }
+}
+
+internal fun applyConsumeStatusMessage(state: ScanUiState): ScanUiState =
+    state.copy(statusMessage = null, canUndoDelete = false)
+
+internal fun applyConsumeErrorMessage(state: ScanUiState): ScanUiState =
+    state.copy(errorMessage = null)
+
+internal fun applyProgressUpdate(state: ScanUiState, current: Int, total: Int): ScanUiState =
+    state.copy(
+        busyProgressCurrent = current.coerceAtLeast(0),
+        busyProgressTotal = total.coerceAtLeast(1),
+    )
+
+internal fun applyCancelActiveTaskState(
+    state: ScanUiState,
+    cancelledMessage: String,
+    nextMessageId: Long,
+): ScanUiState = state.copy(
+    isSavingPdf = false,
+    isRunningOcr = false,
+    isExportingImage = false,
+    busyProgressCurrent = null,
+    busyProgressTotal = null,
+    canUndoDelete = false,
+    statusMessage = cancelledMessage,
+    statusMessageId = nextMessageId,
+)
+
+fun formatOcrPages(
+    pageTexts: List<String>,
+    language: AppLanguage = AppLanguage.ID,
+): String {
     if (pageTexts.isEmpty()) return ""
     if (pageTexts.size == 1) return pageTexts.first().trim()
 
+    val pageLabel = if (language == AppLanguage.EN) "Page" else "Halaman"
     return pageTexts.mapIndexedNotNull { index, raw ->
         val text = raw.trim()
-        if (text.isEmpty()) null else "--- Halaman ${index + 1} ---\n$text"
+        if (text.isEmpty()) null else "--- $pageLabel ${index + 1} ---\n$text"
     }.joinToString(separator = "\n\n")
 }
 

@@ -58,13 +58,19 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -89,6 +95,7 @@ import com.local.lokascan.ui.theme.LokaMonoTabularStyle
 import com.local.lokascan.ui.theme.LokaScanEasing
 import com.local.lokascan.ui.theme.LokaTheme
 import com.local.lokascan.ui.theme.withTabularFigures
+import kotlinx.coroutines.launch
 
 private const val DEVELOPER_GITHUB_URL = "https://github.com/zerabyte88"
 
@@ -117,23 +124,49 @@ fun SettingsScreen(
 ) {
     val lokaColors = LokaTheme.colors
     val versionInfo = remember(activity) { resolveAppVersionInfo(activity) }
-    var showLanguageDialog by remember { mutableStateOf(false) }
-    var showThemeDialog by remember { mutableStateOf(false) }
-    var showSaveLocationDialog by remember { mutableStateOf(false) }
-    var route by remember { mutableStateOf<SettingsRoute>(SettingsRoute.Root) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
+    var showLanguageDialog by rememberSaveable { mutableStateOf(false) }
+    var showThemeDialog by rememberSaveable { mutableStateOf(false) }
+    var showSaveLocationDialog by rememberSaveable { mutableStateOf(false) }
+    var routeIndex by rememberSaveable { mutableIntStateOf(0) }
+    var selectedLicenseIndex by rememberSaveable { mutableIntStateOf(-1) }
+
+    val route: SettingsRoute = when (routeIndex) {
+        1 -> SettingsRoute.Licenses
+        2 -> APP_LICENSES.getOrNull(selectedLicenseIndex)
+            ?.let { SettingsRoute.LicenseDetail(it) }
+            ?: SettingsRoute.Licenses
+        else -> SettingsRoute.Root
+    }
+
+    fun showSettingsSnackbar(message: String) {
+        coroutineScope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(message)
+        }
+    }
 
     val folderPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree(),
     ) { treeUri ->
         if (treeUri != null) {
-            runCatching {
+            val permissionResult = runCatching {
                 activity.contentResolver.takePersistableUriPermission(
                     treeUri,
                     Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
                 )
             }
+            if (permissionResult.isFailure) {
+                showSaveLocationDialog = false
+                showSettingsSnackbar(
+                    activity.getString(R.string.error_folder_permission_failed),
+                )
+                return@rememberLauncherForActivityResult
+            }
             val label = formatTreeDocumentLabel(
                 runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull(),
+                currentLanguage,
             )
             onSelectCustomSaveLocation(treeUri, label)
             showSaveLocationDialog = false
@@ -141,10 +174,16 @@ fun SettingsScreen(
     }
 
     BackHandler(enabled = route != SettingsRoute.Root) {
-        route = when (route) {
-            is SettingsRoute.LicenseDetail -> SettingsRoute.Licenses
-            SettingsRoute.Licenses -> SettingsRoute.Root
-            SettingsRoute.Root -> SettingsRoute.Root
+        when (route) {
+            is SettingsRoute.LicenseDetail -> {
+                routeIndex = 1
+                selectedLicenseIndex = -1
+            }
+            SettingsRoute.Licenses -> {
+                routeIndex = 0
+                selectedLicenseIndex = -1
+            }
+            SettingsRoute.Root -> Unit
         }
     }
 
@@ -168,6 +207,21 @@ fun SettingsScreen(
                             title = stringResource(R.string.settings_title),
                             onBack = onBack,
                         )
+                    },
+                    snackbarHost = {
+                        SnackbarHost(hostState = snackbarHostState) { data ->
+                            Snackbar(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                shape = MaterialTheme.shapes.medium,
+                                containerColor = MaterialTheme.colorScheme.inverseSurface,
+                                contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                            ) {
+                                Text(
+                                    text = data.visuals.message,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
+                        }
                     },
                 ) { innerPadding ->
                     Box(
@@ -210,11 +264,19 @@ fun SettingsScreen(
 
                             AboutDeveloperCard(
                                 versionInfo = versionInfo,
-                                onLicenseClick = { route = SettingsRoute.Licenses },
+                                onLicenseClick = {
+                                    routeIndex = 1
+                                    selectedLicenseIndex = -1
+                                },
                                 onOpenGitHub = {
-                                    runCatching {
+                                    val openResult = runCatching {
                                         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(DEVELOPER_GITHUB_URL))
                                         activity.startActivity(intent)
+                                    }
+                                    if (openResult.isFailure) {
+                                        showSettingsSnackbar(
+                                            activity.getString(R.string.error_open_link_unavailable),
+                                        )
                                     }
                                 },
                             )
@@ -226,15 +288,24 @@ fun SettingsScreen(
             SettingsRoute.Licenses -> {
                 LicensesListScreen(
                     versionInfo = versionInfo,
-                    onSelectLicense = { entry -> route = SettingsRoute.LicenseDetail(entry) },
-                    onBack = { route = SettingsRoute.Root },
+                    onSelectLicense = { index ->
+                        selectedLicenseIndex = index
+                        routeIndex = 2
+                    },
+                    onBack = {
+                        routeIndex = 0
+                        selectedLicenseIndex = -1
+                    },
                 )
             }
 
             is SettingsRoute.LicenseDetail -> {
                 LicenseDetailScreen(
                     entry = activeRoute.entry,
-                    onBack = { route = SettingsRoute.Licenses },
+                    onBack = {
+                        routeIndex = 1
+                        selectedLicenseIndex = -1
+                    },
                 )
             }
         }
@@ -270,7 +341,13 @@ fun SettingsScreen(
                 onSelectDefaultSaveLocation()
             },
             onPickCustomFolder = {
-                runCatching { folderPickerLauncher.launch(null) }
+                val launchResult = runCatching { folderPickerLauncher.launch(null) }
+                if (launchResult.isFailure) {
+                    showSaveLocationDialog = false
+                    showSettingsSnackbar(
+                        activity.getString(R.string.error_folder_permission_failed),
+                    )
+                }
             },
             onDismiss = { showSaveLocationDialog = false },
         )
@@ -563,6 +640,7 @@ private fun AboutDeveloperCard(
                 Row(
                     modifier = Modifier
                         .align(Alignment.CenterVertically)
+                        .heightIn(min = 48.dp)
                         .clip(MaterialTheme.shapes.small)
                         .background(lokaColors.raised)
                         .border(
@@ -571,7 +649,7 @@ private fun AboutDeveloperCard(
                             shape = MaterialTheme.shapes.small,
                         )
                         .clickable(role = Role.Button, onClick = onOpenGitHub)
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -604,6 +682,7 @@ private fun AboutDetailRow(
         .then(
             if (onClick != null) {
                 Modifier
+                    .heightIn(min = 48.dp)
                     .clip(MaterialTheme.shapes.small)
                     .clickable(role = Role.Button, onClick = onClick)
             } else {
@@ -639,7 +718,7 @@ private fun AboutDetailRow(
 @Composable
 private fun LicensesListScreen(
     versionInfo: AppVersionInfo,
-    onSelectLicense: (LicenseEntry) -> Unit,
+    onSelectLicense: (Int) -> Unit,
     onBack: () -> Unit,
 ) {
     val lokaColors = LokaTheme.colors
@@ -747,7 +826,7 @@ private fun LicensesListScreen(
                                         .fillMaxWidth()
                                         .clickable(
                                             role = Role.Button,
-                                            onClick = { onSelectLicense(entry) },
+                                            onClick = { onSelectLicense(index) },
                                         )
                                         .heightIn(min = 56.dp)
                                         .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -1225,12 +1304,12 @@ private fun resolveAppVersionInfo(activity: Activity): AppVersionInfo = runCatch
         pm.getPackageInfo(activity.packageName, 0)
     }
     AppVersionInfo(
-        versionName = info.versionName ?: "1.3.0",
+        versionName = info.versionName.orEmpty().ifBlank { "-" },
         versionCode = info.longVersionCode,
     )
 }.getOrDefault(
     AppVersionInfo(
-        versionName = "1.3.0",
-        versionCode = 5L,
+        versionName = "-",
+        versionCode = 0L,
     ),
 )

@@ -73,11 +73,25 @@ class ScanViewModelTest {
     }
 
     @Test
+    fun formatOcrPages_formatsMultiPageWithEnglishPageSeparator() {
+        val formatted = formatOcrPages(listOf("First page", "Second page"), AppLanguage.EN)
+        assertEquals(
+            "--- Page 1 ---\nFirst page\n\n--- Page 2 ---\nSecond page",
+            formatted,
+        )
+    }
+
+    @Test
     fun formatOcrPages_skipsBlankPagesAndKeepsOriginalPageNumbers() {
-        val formatted = formatOcrPages(listOf("Isi awal", "   ", "Isi akhir"))
+        val formattedId = formatOcrPages(listOf("Isi awal", "   ", "Isi akhir"), AppLanguage.ID)
         assertEquals(
             "--- Halaman 1 ---\nIsi awal\n\n--- Halaman 3 ---\nIsi akhir",
-            formatted,
+            formattedId,
+        )
+        val formattedEn = formatOcrPages(listOf("Start", "   ", "End"), AppLanguage.EN)
+        assertEquals(
+            "--- Page 1 ---\nStart\n\n--- Page 3 ---\nEnd",
+            formattedEn,
         )
     }
 
@@ -261,6 +275,8 @@ class ScanViewModelTest {
     fun formatTreeDocumentLabel_parsesCommonSafTreeDocumentIds() {
         assertEquals("Documents/Kuliah", formatTreeDocumentLabel("primary:Documents/Kuliah"))
         assertEquals("Internal Storage", formatTreeDocumentLabel("primary:"))
+        assertEquals("Internal Storage", formatTreeDocumentLabel("primary:", AppLanguage.EN))
+        assertEquals("Penyimpanan internal", formatTreeDocumentLabel("primary:", AppLanguage.ID))
         assertEquals("Arsip", formatTreeDocumentLabel("1234-5678:Arsip"))
         assertEquals("Folder", formatTreeDocumentLabel(null))
         assertEquals("Folder", formatTreeDocumentLabel(""))
@@ -288,5 +304,234 @@ class ScanViewModelTest {
             assertEquals("Expected 20 elements for $filter", 20, values!!.size)
             assertTrue("Expected finite values for $filter", values.all { it.isFinite() })
         }
+    }
+
+    @Test
+    fun requiresLocalProcessing_returnsTrueOnlyForLocalDocumentFilters() {
+        assertTrue(PageImageProcessor.requiresLocalProcessing(PageFilter.DOCUMENT_CONTRAST))
+        assertTrue(PageImageProcessor.requiresLocalProcessing(PageFilter.BLACK_AND_WHITE))
+        assertTrue(PageImageProcessor.requiresLocalProcessing(PageFilter.COLOR_ENHANCE))
+
+        assertFalse(PageImageProcessor.requiresLocalProcessing(PageFilter.ORIGINAL))
+        assertFalse(PageImageProcessor.requiresLocalProcessing(PageFilter.GRAYSCALE))
+        assertFalse(PageImageProcessor.requiresLocalProcessing(PageFilter.WARM_PAPER))
+    }
+
+    @Test
+    fun serializeAndDeserializePageRecords_roundTripsAndIgnoresMalformedEntries() {
+        val original = listOf(
+            PersistedPageRecord(
+                id = 1L,
+                uriString = "content://com.example/page/1",
+                rotationDegrees = 0,
+                filter = PageFilter.ORIGINAL,
+            ),
+            PersistedPageRecord(
+                id = 42L,
+                uriString = "file:///cache/scan|pipe|name.jpg?x=1&y=2",
+                rotationDegrees = -90,
+                filter = PageFilter.DOCUMENT_CONTRAST,
+            ),
+            PersistedPageRecord(
+                id = 99L,
+                uriString = "content://com.example/page/3",
+                rotationDegrees = 450,
+                filter = PageFilter.COLOR_ENHANCE,
+            ),
+        )
+
+        val encoded = serializePageRecords(original)
+        val decoded = deserializePageRecords(encoded)
+
+        assertEquals(3, decoded.size)
+        assertEquals(original[0], decoded[0])
+        assertEquals(
+            original[1].copy(rotationDegrees = 270),
+            decoded[1],
+        )
+        assertEquals(
+            original[2].copy(rotationDegrees = 90),
+            decoded[2],
+        )
+
+        val withMalformed = listOf(
+            "bad-entry-without-pipes",
+            "notANumber|0|ORIGINAL|content://a",
+            "5|180|UNKNOWN_FILTER|content://fallback-filter",
+            "6|90|GRAYSCALE|   ",
+        )
+        val parsed = deserializePageRecords(withMalformed)
+        assertEquals(1, parsed.size)
+        assertEquals(5L, parsed[0].id)
+        assertEquals(180, parsed[0].rotationDegrees)
+        assertEquals(PageFilter.ORIGINAL, parsed[0].filter)
+        assertEquals("content://fallback-filter", parsed[0].uriString)
+
+        assertTrue(deserializePageRecords(null).isEmpty())
+        assertTrue(deserializePageRecords(emptyList()).isEmpty())
+    }
+
+    @Test
+    fun resolveRestoredNextPageId_preventsIdCollisionsAndEnforcesMinimumOne() {
+        assertEquals(1L, resolveRestoredNextPageId(null, emptyList()))
+        assertEquals(1L, resolveRestoredNextPageId(0L, emptyList()))
+        assertEquals(1L, resolveRestoredNextPageId(-5L, emptyList()))
+        assertEquals(11L, resolveRestoredNextPageId(5L, listOf(2L, 10L, 4L)))
+        assertEquals(20L, resolveRestoredNextPageId(20L, listOf(2L, 10L)))
+    }
+
+    @Test
+    fun deleteItemWithSnapshot_andRestoreItemAtIndex_restoresExactMiddleIndexAndMetadata() {
+        val pages = listOf(
+            FakePage(id = 1L, rotationDegrees = 0, filter = PageFilter.ORIGINAL),
+            FakePage(id = 2L, rotationDegrees = 90, filter = PageFilter.DOCUMENT_CONTRAST),
+            FakePage(id = 3L, rotationDegrees = 180, filter = PageFilter.WARM_PAPER),
+        )
+
+        val result = deleteItemWithSnapshot(
+            items = pages,
+            predicate = { it.id == 2L },
+            sourcePdfUri = "content://source.pdf",
+            hasEdits = false,
+            savedDownloadUri = "content://saved.pdf",
+            savedFileName = "Doc.pdf",
+            savedLocationLabel = DEFAULT_SAVE_LOCATION_LABEL,
+        )
+
+        assertNotNull(result)
+        assertFalse(result!!.clearedAll)
+        assertEquals(listOf(1L, 3L), result.remaining.map { it.id })
+        assertEquals(1, result.snapshot.index)
+        assertEquals(pages[1], result.snapshot.item)
+        assertEquals("content://source.pdf", result.snapshot.previousSourcePdfUri)
+        assertFalse(result.snapshot.previousHasEdits)
+        assertEquals("content://saved.pdf", result.snapshot.previousSavedDownloadUri)
+        assertEquals("Doc.pdf", result.snapshot.previousSavedFileName)
+        assertEquals(DEFAULT_SAVE_LOCATION_LABEL, result.snapshot.previousSavedLocationLabel)
+
+        val restored = restoreItemAtIndex(
+            items = result.remaining,
+            item = result.snapshot.item,
+            originalIndex = result.snapshot.index,
+        )
+        assertEquals(pages, restored)
+    }
+
+    @Test
+    fun deleteItemWithSnapshot_andRestoreItemAtIndex_handlesLastPageAndMissingItem() {
+        val single = listOf(FakePage(id = 7L, rotationDegrees = 270, filter = PageFilter.BLACK_AND_WHITE))
+
+        assertNull(
+            deleteItemWithSnapshot(
+                items = single,
+                predicate = { it.id == 999L },
+                sourcePdfUri = null,
+                hasEdits = false,
+                savedDownloadUri = null,
+                savedFileName = null,
+                savedLocationLabel = null,
+            ),
+        )
+
+        val deletedLast = deleteItemWithSnapshot(
+            items = single,
+            predicate = { it.id == 7L },
+            sourcePdfUri = "content://single.pdf",
+            hasEdits = false,
+            savedDownloadUri = null,
+            savedFileName = null,
+            savedLocationLabel = null,
+        )
+        assertNotNull(deletedLast)
+        assertTrue(deletedLast!!.clearedAll)
+        assertTrue(deletedLast.remaining.isEmpty())
+        assertEquals(0, deletedLast.snapshot.index)
+        assertEquals("content://single.pdf", deletedLast.snapshot.previousSourcePdfUri)
+
+        val restored = restoreItemAtIndex(
+            items = deletedLast.remaining,
+            item = deletedLast.snapshot.item,
+            originalIndex = deletedLast.snapshot.index,
+        )
+        assertEquals(single, restored)
+
+        // Out-of-bounds indices clamp cleanly
+        assertEquals(single, restoreItemAtIndex(emptyList(), single[0], originalIndex = 5))
+        assertEquals(single, restoreItemAtIndex(emptyList(), single[0], originalIndex = -3))
+    }
+
+    @Test
+    fun consumeStatusAndErrorMessages_operateIndependently() {
+        val initial = ScanUiState(
+            canUndoDelete = true,
+            statusMessage = "Page 01 deleted",
+            statusMessageId = 7L,
+            errorMessage = "Save failed",
+        )
+
+        val afterConsumeStatus = applyConsumeStatusMessage(initial)
+        assertNull(afterConsumeStatus.statusMessage)
+        assertFalse(afterConsumeStatus.canUndoDelete)
+        assertEquals(7L, afterConsumeStatus.statusMessageId)
+        assertEquals("Save failed", afterConsumeStatus.errorMessage)
+
+        val afterConsumeError = applyConsumeErrorMessage(initial)
+        assertNull(afterConsumeError.errorMessage)
+        assertEquals("Page 01 deleted", afterConsumeError.statusMessage)
+        assertTrue(afterConsumeError.canUndoDelete)
+        assertEquals(7L, afterConsumeError.statusMessageId)
+    }
+
+    @Test
+    fun progressAndCancelHelpers_updateProgressAndResetAllBusyFlags() {
+        val busy = ScanUiState(
+            isSavingPdf = true,
+            isRunningOcr = true,
+            isExportingImage = true,
+            canUndoDelete = true,
+            statusMessageId = 3L,
+            errorMessage = "Existing warning",
+        )
+
+        val progressed = applyProgressUpdate(busy, current = 4, total = 10)
+        assertEquals(4, progressed.busyProgressCurrent)
+        assertEquals(10, progressed.busyProgressTotal)
+
+        val clampedProgress = applyProgressUpdate(busy, current = -2, total = 0)
+        assertEquals(0, clampedProgress.busyProgressCurrent)
+        assertEquals(1, clampedProgress.busyProgressTotal)
+
+        val cancelled = applyCancelActiveTaskState(
+            state = progressed,
+            cancelledMessage = "Process cancelled",
+            nextMessageId = 4L,
+        )
+        assertFalse(cancelled.isSavingPdf)
+        assertFalse(cancelled.isRunningOcr)
+        assertFalse(cancelled.isExportingImage)
+        assertNull(cancelled.busyProgressCurrent)
+        assertNull(cancelled.busyProgressTotal)
+        assertFalse(cancelled.canUndoDelete)
+        assertEquals("Process cancelled", cancelled.statusMessage)
+        assertEquals(4L, cancelled.statusMessageId)
+        assertEquals("Existing warning", cancelled.errorMessage)
+    }
+
+    @Test
+    fun computeThumbnailCacheMaxSizeKb_clampsBetween4MbAnd16Mb() {
+        assertEquals(4 * 1024, computeThumbnailCacheMaxSizeKb(0L))
+        assertEquals(4 * 1024, computeThumbnailCacheMaxSizeKb(32L * 1024 * 1024))
+        assertEquals(8 * 1024, computeThumbnailCacheMaxSizeKb(128L * 1024 * 1024))
+        assertEquals(16 * 1024, computeThumbnailCacheMaxSizeKb(512L * 1024 * 1024))
+    }
+
+    @Test
+    fun defaultJpegFileName_andTwoDigitPageFormatting_padSingleDigits() {
+        assertEquals("01", formatTwoDigitPageNumber(0))
+        assertEquals("01", formatTwoDigitPageNumber(1))
+        assertEquals("09", formatTwoDigitPageNumber(9))
+        assertEquals("10", formatTwoDigitPageNumber(10))
+        assertEquals("LokaScan_20261203_091500_p03.jpg", defaultJpegFileName("20261203_091500", 3))
+        assertEquals("LokaScan_20261203_091500_p12.jpg", defaultJpegFileName("20261203_091500", 12))
     }
 }

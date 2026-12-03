@@ -17,7 +17,9 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import kotlin.math.max
+import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 
 enum class PdfQuality(
     val shortSidePx: Int,
@@ -63,6 +65,17 @@ object PageImageProcessor {
         val left = safeMargin + (availWidth - drawnWidth) / 2
         val top = safeMargin + (availHeight - drawnHeight) / 2
         return intArrayOf(left, top, left + drawnWidth, top + drawnHeight)
+    }
+
+    fun requiresLocalProcessing(filter: PageFilter): Boolean = when (filter) {
+        PageFilter.DOCUMENT_CONTRAST,
+        PageFilter.BLACK_AND_WHITE,
+        PageFilter.COLOR_ENHANCE,
+        -> true
+        PageFilter.ORIGINAL,
+        PageFilter.GRAYSCALE,
+        PageFilter.WARM_PAPER,
+        -> false
     }
 
     fun filterColorMatrixValues(filter: PageFilter): FloatArray? = when (filter) {
@@ -111,68 +124,106 @@ object PageImageProcessor {
 
         val safeMaxDim = maxDimensionPx.coerceAtLeast(1)
         val bitmapConfig = if (preferRgb565) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
+        val localProcessing = requiresLocalProcessing(filter)
         val decodeOptions = BitmapFactory.Options().apply {
             inSampleSize = calculateInSampleSize(srcWidth, srcHeight, safeMaxDim)
             inPreferredConfig = bitmapConfig
+            inMutable = localProcessing
         }
 
         val decodeStream = openUriInputStream(context, uri) ?: return null
-        var current = decodeStream.use { stream ->
+        val decoded = decodeStream.use { stream ->
             BitmapFactory.decodeStream(stream, null, decodeOptions)
         } ?: return null
 
-        try {
-            val longestEdge = max(current.width, current.height)
-            if (longestEdge > safeMaxDim) {
+        val normalizedRotation = normalizeRotation(rotationDegrees)
+        val decodedWidth = decoded.width
+        val decodedHeight = decoded.height
+        val longestEdge = max(decodedWidth, decodedHeight)
+        val needsScale = longestEdge > safeMaxDim
+        val colorMatrix = if (localProcessing) null else buildFilterMatrix(filter)
+        val needsConfigConversion = preferRgb565 && decoded.config != Bitmap.Config.RGB_565
+        val needsTransformPass =
+            needsScale ||
+                normalizedRotation != 0 ||
+                colorMatrix != null ||
+                needsConfigConversion ||
+                (localProcessing && !decoded.isMutable)
+
+        val workingBitmap: Bitmap = if (!needsTransformPass) {
+            decoded
+        } else {
+            val scaledWidth: Int
+            val scaledHeight: Int
+            if (needsScale) {
                 val scale = safeMaxDim.toFloat() / longestEdge.toFloat()
-                val scaledWidth = (current.width * scale).roundToInt().coerceAtLeast(1)
-                val scaledHeight = (current.height * scale).roundToInt().coerceAtLeast(1)
-                val scaled = Bitmap.createScaledBitmap(current, scaledWidth, scaledHeight, true)
-                if (scaled !== current) {
-                    current.recycle()
-                    current = scaled
-                }
+                scaledWidth = (decodedWidth * scale).roundToInt().coerceAtLeast(1)
+                scaledHeight = (decodedHeight * scale).roundToInt().coerceAtLeast(1)
+            } else {
+                scaledWidth = decodedWidth
+                scaledHeight = decodedHeight
             }
 
-            val normalizedRotation = normalizeRotation(rotationDegrees)
-            if (normalizedRotation != 0) {
-                val matrix = Matrix().apply {
+            val swapDimensions = normalizedRotation == 90 || normalizedRotation == 270
+            val outWidth = if (swapDimensions) scaledHeight else scaledWidth
+            val outHeight = if (swapDimensions) scaledWidth else scaledHeight
+
+            val matrix = Matrix().apply {
+                if (needsScale) {
+                    postScale(
+                        scaledWidth.toFloat() / decodedWidth.toFloat(),
+                        scaledHeight.toFloat() / decodedHeight.toFloat(),
+                    )
+                }
+                if (normalizedRotation != 0) {
                     postRotate(normalizedRotation.toFloat())
-                }
-                val rotated = Bitmap.createBitmap(
-                    current,
-                    0,
-                    0,
-                    current.width,
-                    current.height,
-                    matrix,
-                    true,
-                )
-                if (rotated !== current) {
-                    current.recycle()
-                    current = rotated
+                    when (normalizedRotation) {
+                        90 -> postTranslate(outWidth.toFloat(), 0f)
+                        180 -> postTranslate(outWidth.toFloat(), outHeight.toFloat())
+                        270 -> postTranslate(0f, outHeight.toFloat())
+                    }
                 }
             }
 
-            val colorMatrix = buildFilterMatrix(filter)
-            if (colorMatrix != null) {
-                val filtered = Bitmap.createBitmap(
-                    current.width,
-                    current.height,
-                    bitmapConfig,
-                )
-                val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            val paint = Paint(
+                Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG,
+            ).apply {
+                if (colorMatrix != null) {
                     colorFilter = ColorMatrixColorFilter(colorMatrix)
                 }
-                Canvas(filtered).drawBitmap(current, 0f, 0f, paint)
-                current.recycle()
-                current = filtered
             }
 
-            return current
+            var output: Bitmap? = null
+            try {
+                output = Bitmap.createBitmap(outWidth, outHeight, bitmapConfig)
+                val canvas = Canvas(output)
+                if (preferRgb565 && decoded.hasAlpha()) {
+                    canvas.drawColor(Color.WHITE)
+                }
+                canvas.drawBitmap(decoded, matrix, paint)
+                output
+            } catch (t: Throwable) {
+                if (output != null && !output.isRecycled) {
+                    output.recycle()
+                }
+                throw t
+            } finally {
+                if (!decoded.isRecycled) {
+                    decoded.recycle()
+                }
+            }
+        }
+
+        if (!localProcessing) {
+            return workingBitmap
+        }
+
+        return try {
+            applyLocalDocumentFilter(workingBitmap, filter)
+            workingBitmap
         } catch (t: Throwable) {
-            if (!current.isRecycled) {
-                current.recycle()
+            if (!workingBitmap.isRecycled) {
+                workingBitmap.recycle()
             }
             throw t
         }
@@ -183,15 +234,29 @@ object PageImageProcessor {
         pages: List<ScannedPage>,
         outputStream: OutputStream,
         quality: PdfQuality = PdfQuality.STANDARD,
+        language: AppLanguage = AppLanguage.ID,
+        onPageProgress: (current: Int, total: Int) -> Unit = { _, _ -> },
+        isCancelled: () -> Boolean = { false },
     ) {
         if (pages.isEmpty()) {
-            throw IOException("Tidak ada halaman untuk dibuat PDF")
+            throw IOException(
+                if (language == AppLanguage.EN) {
+                    "No pages to create PDF"
+                } else {
+                    "Tidak ada halaman untuk dibuat PDF"
+                },
+            )
         }
 
         val pdfDocument = PdfDocument()
         val drawPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
         try {
             pages.forEachIndexed { index, page ->
+                if (isCancelled()) {
+                    throw CancellationException("PDF export cancelled")
+                }
+                onPageProgress(index + 1, pages.size)
+
                 val bitmap = decodeTransformedBitmap(
                     context = context,
                     uri = page.uri,
@@ -199,9 +264,19 @@ object PageImageProcessor {
                     filter = page.filter,
                     maxDimensionPx = quality.longSidePx,
                     preferRgb565 = quality.preferRgb565,
-                ) ?: throw IOException("Gagal membaca gambar halaman ${index + 1}")
+                ) ?: throw IOException(
+                    if (language == AppLanguage.EN) {
+                        "Failed to read image on page ${index + 1}"
+                    } else {
+                        "Gagal membaca gambar halaman ${index + 1}"
+                    },
+                )
 
                 try {
+                    if (isCancelled()) {
+                        throw CancellationException("PDF export cancelled")
+                    }
+
                     val isLandscape = bitmap.width > bitmap.height
                     val pageWidth = if (isLandscape) quality.longSidePx else quality.shortSidePx
                     val pageHeight = if (isLandscape) quality.shortSidePx else quality.longSidePx
@@ -231,11 +306,462 @@ object PageImageProcessor {
                 }
             }
 
+            if (isCancelled()) {
+                throw CancellationException("PDF export cancelled")
+            }
+
             pdfDocument.writeTo(outputStream)
             outputStream.flush()
         } finally {
             pdfDocument.close()
         }
+    }
+
+    fun writePageAsJpegToStream(
+        context: Context,
+        page: ScannedPage,
+        outputStream: OutputStream,
+        maxDimensionPx: Int = 2048,
+        jpegQuality: Int = 92,
+    ): Boolean {
+        val bitmap = decodeTransformedBitmap(
+            context = context,
+            uri = page.uri,
+            rotationDegrees = page.rotationDegrees,
+            filter = page.filter,
+            maxDimensionPx = maxDimensionPx,
+            preferRgb565 = false,
+        ) ?: return false
+
+        return try {
+            val clampedQuality = jpegQuality.coerceIn(1, 100)
+            val compressed = bitmap.compress(Bitmap.CompressFormat.JPEG, clampedQuality, outputStream)
+            if (compressed) {
+                outputStream.flush()
+            }
+            compressed
+        } finally {
+            if (!bitmap.isRecycled) {
+                bitmap.recycle()
+            }
+        }
+    }
+
+    // 12-bit fixed-point reciprocal table for fast (channel * 255 / localBg) without division.
+    private val INV_BG_FIXED_12: IntArray = IntArray(256) { bg ->
+        if (bg <= 0) 255 shl 12 else (255 shl 12) / bg
+    }
+
+    private val DOCUMENT_CONTRAST_LUT: IntArray = buildStretchGammaLut(
+        blackPoint = 36f,
+        whitePoint = 232f,
+        gamma = 1.25f,
+    )
+
+    private val BLACK_AND_WHITE_LUT: IntArray = buildSmoothThresholdLut(
+        blackPoint = 128f,
+        whitePoint = 212f,
+    )
+
+    private val COLOR_ENHANCE_LUT: IntArray = buildStretchGammaLut(
+        blackPoint = 20f,
+        whitePoint = 236f,
+        gamma = 1.12f,
+    )
+
+    private fun buildStretchGammaLut(
+        blackPoint: Float,
+        whitePoint: Float,
+        gamma: Float,
+    ): IntArray {
+        val span = (whitePoint - blackPoint).coerceAtLeast(1f)
+        return IntArray(256) { v ->
+            val t = ((v - blackPoint) / span).coerceIn(0f, 1f)
+            (t.pow(gamma) * 255f).roundToInt().coerceIn(0, 255)
+        }
+    }
+
+    private fun buildSmoothThresholdLut(
+        blackPoint: Float,
+        whitePoint: Float,
+    ): IntArray {
+        val span = (whitePoint - blackPoint).coerceAtLeast(1f)
+        return IntArray(256) { v ->
+            val t = ((v - blackPoint) / span).coerceIn(0f, 1f)
+            val smooth = t * t * (3f - 2f * t)
+            (smooth * 255f).roundToInt().coerceIn(0, 255)
+        }
+    }
+
+    /**
+     * Pure-Kotlin Fast Background Division for document filters:
+     * 1. Estimates a ~1/16-scale (16..96px longest side) local paper illumination map using
+     *    robust bright-sample pooling, morphological dilation, and two-pass separable box blur.
+     * 2. Bilinearly upscales the map on-the-fly per scanline (avoiding extra full-size bitmaps)
+     *    and divides each pixel by its local paper background with filter-specific tone mapping.
+     */
+    private fun applyLocalDocumentFilter(bitmap: Bitmap, filter: PageFilter) {
+        val width = bitmap.width
+        val height = bitmap.height
+        if (width <= 0 || height <= 0) return
+
+        val pixels = IntArray(width * height)
+        bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+
+        val longest = max(width, height)
+        val targetBgLong = (longest / 16).coerceIn(16, 96).coerceAtMost(longest)
+        val bgScale = targetBgLong.toFloat() / longest.toFloat()
+        val bgW = (width * bgScale).roundToInt().coerceIn(1, width)
+        val bgH = (height * bgScale).roundToInt().coerceIn(1, height)
+
+        val xIdx0 = IntArray(width)
+        val xIdx1 = IntArray(width)
+        val xFrac = IntArray(width)
+        for (x in 0 until width) {
+            val fxFloat = ((x + 0.5f) * bgW / width - 0.5f).coerceIn(0f, (bgW - 1).toFloat())
+            val i0 = fxFloat.toInt()
+            xIdx0[x] = i0
+            xIdx1[x] = (i0 + 1).coerceAtMost(bgW - 1)
+            xFrac[x] = ((fxFloat - i0) * 256f).roundToInt().coerceIn(0, 256)
+        }
+
+        if (filter == PageFilter.COLOR_ENHANCE) {
+            applyLocalColorEnhance(pixels, width, height, bgW, bgH, xIdx0, xIdx1, xFrac)
+        } else {
+            val lut = if (filter == PageFilter.BLACK_AND_WHITE) {
+                BLACK_AND_WHITE_LUT
+            } else {
+                DOCUMENT_CONTRAST_LUT
+            }
+            applyLocalGrayscaleDocument(pixels, width, height, bgW, bgH, xIdx0, xIdx1, xFrac, lut)
+        }
+
+        bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
+    }
+
+    private fun applyLocalGrayscaleDocument(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        bgW: Int,
+        bgH: Int,
+        xIdx0: IntArray,
+        xIdx1: IntArray,
+        xFrac: IntArray,
+        lut: IntArray,
+    ) {
+        val bgSize = bgW * bgH
+        val bg = IntArray(bgSize)
+        val scratch = IntArray(bgSize)
+
+        for (by in 0 until bgH) {
+            val yStart = by * height / bgH
+            val yEnd = ((by + 1) * height / bgH).coerceAtLeast(yStart + 1)
+            val stepY = max(1, (yEnd - yStart) / 4)
+            val bgRow = by * bgW
+            for (bx in 0 until bgW) {
+                val xStart = bx * width / bgW
+                val xEnd = ((bx + 1) * width / bgW).coerceAtLeast(xStart + 1)
+                val stepX = max(1, (xEnd - xStart) / 4)
+
+                var max1 = 0
+                var max2 = 0
+                var count = 0
+                var y = yStart
+                while (y < yEnd) {
+                    val rowOffset = y * width
+                    var x = xStart
+                    while (x < xEnd) {
+                        val p = pixels[rowOffset + x]
+                        val r = (p shr 16) and 0xFF
+                        val g = (p shr 8) and 0xFF
+                        val b = p and 0xFF
+                        val lum = (77 * r + 150 * g + 29 * b) shr 8
+                        if (lum >= max1) {
+                            max2 = max1
+                            max1 = lum
+                        } else if (lum > max2) {
+                            max2 = lum
+                        }
+                        count++
+                        x += stepX
+                    }
+                    y += stepY
+                }
+                bg[bgRow + bx] = if (count >= 4) max2 else max1
+            }
+        }
+
+        smoothBackgroundChannel(bg, scratch, bgW, bgH)
+
+        val rowBg = IntArray(bgW)
+        val invBg = INV_BG_FIXED_12
+        for (y in 0 until height) {
+            val fyFloat = ((y + 0.5f) * bgH / height - 0.5f).coerceIn(0f, (bgH - 1).toFloat())
+            val y0 = fyFloat.toInt()
+            val y1 = (y0 + 1).coerceAtMost(bgH - 1)
+            val fy = ((fyFloat - y0) * 256f).roundToInt().coerceIn(0, 256)
+            val invFy = 256 - fy
+            val bgRow0 = y0 * bgW
+            val bgRow1 = y1 * bgW
+            for (bx in 0 until bgW) {
+                rowBg[bx] = (bg[bgRow0 + bx] * invFy + bg[bgRow1 + bx] * fy + 128) shr 8
+            }
+
+            val rowOffset = y * width
+            for (x in 0 until width) {
+                val fx = xFrac[x]
+                val localBg = (rowBg[xIdx0[x]] * (256 - fx) + rowBg[xIdx1[x]] * fx + 128) shr 8
+                val p = pixels[rowOffset + x]
+                val r = (p shr 16) and 0xFF
+                val g = (p shr 8) and 0xFF
+                val b = p and 0xFF
+                val lum = (77 * r + 150 * g + 29 * b) shr 8
+                val norm = ((lum * invBg[localBg] + 2048) shr 12).coerceAtMost(255)
+                val out = lut[norm]
+                pixels[rowOffset + x] = (0xFF shl 24) or (out shl 16) or (out shl 8) or out
+            }
+        }
+    }
+
+    private fun applyLocalColorEnhance(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        bgW: Int,
+        bgH: Int,
+        xIdx0: IntArray,
+        xIdx1: IntArray,
+        xFrac: IntArray,
+    ) {
+        val bgSize = bgW * bgH
+        val bgR = IntArray(bgSize)
+        val bgG = IntArray(bgSize)
+        val bgB = IntArray(bgSize)
+        val scratch = IntArray(bgSize)
+
+        for (by in 0 until bgH) {
+            val yStart = by * height / bgH
+            val yEnd = ((by + 1) * height / bgH).coerceAtLeast(yStart + 1)
+            val stepY = max(1, (yEnd - yStart) / 4)
+            val bgRow = by * bgW
+            for (bx in 0 until bgW) {
+                val xStart = bx * width / bgW
+                val xEnd = ((bx + 1) * width / bgW).coerceAtLeast(xStart + 1)
+                val stepX = max(1, (xEnd - xStart) / 4)
+
+                var maxR1 = 0
+                var maxR2 = 0
+                var maxG1 = 0
+                var maxG2 = 0
+                var maxB1 = 0
+                var maxB2 = 0
+                var count = 0
+                var y = yStart
+                while (y < yEnd) {
+                    val rowOffset = y * width
+                    var x = xStart
+                    while (x < xEnd) {
+                        val p = pixels[rowOffset + x]
+                        val r = (p shr 16) and 0xFF
+                        val g = (p shr 8) and 0xFF
+                        val b = p and 0xFF
+
+                        if (r >= maxR1) {
+                            maxR2 = maxR1
+                            maxR1 = r
+                        } else if (r > maxR2) {
+                            maxR2 = r
+                        }
+                        if (g >= maxG1) {
+                            maxG2 = maxG1
+                            maxG1 = g
+                        } else if (g > maxG2) {
+                            maxG2 = g
+                        }
+                        if (b >= maxB1) {
+                            maxB2 = maxB1
+                            maxB1 = b
+                        } else if (b > maxB2) {
+                            maxB2 = b
+                        }
+
+                        count++
+                        x += stepX
+                    }
+                    y += stepY
+                }
+                val idx = bgRow + bx
+                if (count >= 4) {
+                    bgR[idx] = maxR2
+                    bgG[idx] = maxG2
+                    bgB[idx] = maxB2
+                } else {
+                    bgR[idx] = maxR1
+                    bgG[idx] = maxG1
+                    bgB[idx] = maxB1
+                }
+            }
+        }
+
+        smoothBackgroundChannel(bgR, scratch, bgW, bgH)
+        smoothBackgroundChannel(bgG, scratch, bgW, bgH)
+        smoothBackgroundChannel(bgB, scratch, bgW, bgH)
+
+        val rowBgR = IntArray(bgW)
+        val rowBgG = IntArray(bgW)
+        val rowBgB = IntArray(bgW)
+        val lut = COLOR_ENHANCE_LUT
+        val invBg = INV_BG_FIXED_12
+
+        for (y in 0 until height) {
+            val fyFloat = ((y + 0.5f) * bgH / height - 0.5f).coerceIn(0f, (bgH - 1).toFloat())
+            val y0 = fyFloat.toInt()
+            val y1 = (y0 + 1).coerceAtMost(bgH - 1)
+            val fy = ((fyFloat - y0) * 256f).roundToInt().coerceIn(0, 256)
+            val invFy = 256 - fy
+            val bgRow0 = y0 * bgW
+            val bgRow1 = y1 * bgW
+            for (bx in 0 until bgW) {
+                rowBgR[bx] = (bgR[bgRow0 + bx] * invFy + bgR[bgRow1 + bx] * fy + 128) shr 8
+                rowBgG[bx] = (bgG[bgRow0 + bx] * invFy + bgG[bgRow1 + bx] * fy + 128) shr 8
+                rowBgB[bx] = (bgB[bgRow0 + bx] * invFy + bgB[bgRow1 + bx] * fy + 128) shr 8
+            }
+
+            val rowOffset = y * width
+            for (x in 0 until width) {
+                val i0 = xIdx0[x]
+                val i1 = xIdx1[x]
+                val fx = xFrac[x]
+                val invFx = 256 - fx
+                val localR = (rowBgR[i0] * invFx + rowBgR[i1] * fx + 128) shr 8
+                val localG = (rowBgG[i0] * invFx + rowBgG[i1] * fx + 128) shr 8
+                val localB = (rowBgB[i0] * invFx + rowBgB[i1] * fx + 128) shr 8
+
+                val p = pixels[rowOffset + x]
+                val r = (p shr 16) and 0xFF
+                val g = (p shr 8) and 0xFF
+                val b = p and 0xFF
+
+                val sr = lut[((r * invBg[localR] + 2048) shr 12).coerceAtMost(255)]
+                val sg = lut[((g * invBg[localG] + 2048) shr 12).coerceAtMost(255)]
+                val sb = lut[((b * invBg[localB] + 2048) shr 12).coerceAtMost(255)]
+
+                val luma = (77 * sr + 150 * sg + 29 * sb) shr 8
+                val outR = (luma + (((sr - luma) * 302) shr 8)).coerceIn(0, 255)
+                val outG = (luma + (((sg - luma) * 302) shr 8)).coerceIn(0, 255)
+                val outB = (luma + (((sb - luma) * 302) shr 8)).coerceIn(0, 255)
+
+                pixels[rowOffset + x] = (0xFF shl 24) or (outR shl 16) or (outG shl 8) or outB
+            }
+        }
+    }
+
+    private fun smoothBackgroundChannel(
+        channel: IntArray,
+        scratch: IntArray,
+        width: Int,
+        height: Int,
+    ) {
+        maxFilterSeparable(channel, scratch, width, height, radius = 1)
+        boxBlurSeparable(channel, scratch, width, height, radius = 2)
+        boxBlurSeparable(channel, scratch, width, height, radius = 2)
+
+        val highBg = percentileFromChannel(channel, 0.90f)
+        val minBg = (highBg * 0.35f).roundToInt().coerceIn(32, 88)
+        for (i in channel.indices) {
+            channel[i] = channel[i].coerceIn(minBg, 255)
+        }
+    }
+
+    private fun maxFilterSeparable(
+        data: IntArray,
+        scratch: IntArray,
+        width: Int,
+        height: Int,
+        radius: Int,
+    ) {
+        if (radius <= 0 || width <= 0 || height <= 0) return
+        for (y in 0 until height) {
+            val rowOffset = y * width
+            for (x in 0 until width) {
+                val xStart = (x - radius).coerceAtLeast(0)
+                val xEnd = (x + radius).coerceAtMost(width - 1)
+                var maxVal = data[rowOffset + xStart]
+                for (kx in (xStart + 1)..xEnd) {
+                    val v = data[rowOffset + kx]
+                    if (v > maxVal) maxVal = v
+                }
+                scratch[rowOffset + x] = maxVal
+            }
+        }
+        for (y in 0 until height) {
+            val yStart = (y - radius).coerceAtLeast(0)
+            val yEnd = (y + radius).coerceAtMost(height - 1)
+            val dstRowOffset = y * width
+            for (x in 0 until width) {
+                var maxVal = scratch[yStart * width + x]
+                for (ky in (yStart + 1)..yEnd) {
+                    val v = scratch[ky * width + x]
+                    if (v > maxVal) maxVal = v
+                }
+                data[dstRowOffset + x] = maxVal
+            }
+        }
+    }
+
+    private fun boxBlurSeparable(
+        data: IntArray,
+        scratch: IntArray,
+        width: Int,
+        height: Int,
+        radius: Int,
+    ) {
+        if (radius <= 0 || width <= 0 || height <= 0) return
+        val kernelSize = radius * 2 + 1
+        val halfKernel = kernelSize / 2
+
+        for (y in 0 until height) {
+            val rowOffset = y * width
+            var sum = data[rowOffset] * (radius + 1)
+            for (i in 1..radius) {
+                sum += data[rowOffset + i.coerceAtMost(width - 1)]
+            }
+            for (x in 0 until width) {
+                scratch[rowOffset + x] = (sum + halfKernel) / kernelSize
+                val removeIdx = (x - radius).coerceAtLeast(0)
+                val addIdx = (x + radius + 1).coerceAtMost(width - 1)
+                sum += data[rowOffset + addIdx] - data[rowOffset + removeIdx]
+            }
+        }
+
+        for (x in 0 until width) {
+            var sum = scratch[x] * (radius + 1)
+            for (i in 1..radius) {
+                sum += scratch[i.coerceAtMost(height - 1) * width + x]
+            }
+            for (y in 0 until height) {
+                data[y * width + x] = (sum + halfKernel) / kernelSize
+                val removeY = (y - radius).coerceAtLeast(0)
+                val addY = (y + radius + 1).coerceAtMost(height - 1)
+                sum += scratch[addY * width + x] - scratch[removeY * width + x]
+            }
+        }
+    }
+
+    private fun percentileFromChannel(values: IntArray, percentile: Float): Int {
+        if (values.isEmpty()) return 255
+        val hist = IntArray(256)
+        for (v in values) {
+            hist[v.coerceIn(0, 255)]++
+        }
+        val target = ((values.size - 1) * percentile).roundToInt().coerceIn(0, values.size - 1)
+        var acc = 0
+        for (i in 0..255) {
+            acc += hist[i]
+            if (acc > target) return i
+        }
+        return 255
     }
 
     private fun openUriInputStream(context: Context, uri: Uri): InputStream? {
