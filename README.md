@@ -3,9 +3,9 @@
 
   # LokaScan
 
-  **Offline Android document scanner for creating PDFs and copying text without internet access.**
+  **Offline Android document scanner and PDF toolkit for scanning, editing, and converting files without internet access.**
 
-  [![Version](https://img.shields.io/badge/Version-v1.3.1-2F5D50.svg?style=flat-square)](https://github.com/zerabyte88/LokaScan/releases)
+  [![Version](https://img.shields.io/badge/Version-v1.4.0-2F5D50.svg?style=flat-square)](https://github.com/zerabyte88/LokaScan/releases)
   [![Platform](https://img.shields.io/badge/Platform-Android%2010%2B-10b981.svg?style=flat-square&logo=android&logoColor=white)](https://github.com/zerabyte88/LokaScan/releases)
   [![Architecture](https://img.shields.io/badge/Arch-arm64--v8a-8b5cf6.svg?style=flat-square&logo=arm&logoColor=white)](https://github.com/zerabyte88/LokaScan/releases)
   [![Engine](https://img.shields.io/badge/Engine-Kotlin%20%7C%20Jetpack%20Compose-6366f1.svg?style=flat-square)](https://github.com/zerabyte88/LokaScan/releases)
@@ -18,38 +18,49 @@
 
 ## Overview
 
-LokaScan is a simple Android app for scanning paper documents completely offline. Scan multiple pages, adjust filters and page order, save them as a PDF, or copy text directly from your pages.
+LokaScan is a simple Android app for scanning paper documents and working with PDFs completely offline. Scan multiple pages, adjust filters, add watermarks, combine ID cards on one A4 page, merge or rearrange existing PDFs, reduce file size, copy text from documents, or convert PDFs to Word and images.
 
-Everything runs on your phone, no internet connection, no account, and no cloud uploads.
+Everything runs on your phone, with no internet connection, no account, and no cloud uploads.
 
 ---
 
 ## Features
 
-### Scan & Edit Pages
+### Home & Recent Files
+
+- **Quick Tools**: Access **Add Watermark**, **ID Card Mode**, **PDF to Images**, **Extract Text**, **Merge PDF**, **Reorder PDF**, **Compress PDF**, and **PDF to Word** right from the top of the home screen.
+- **Recent Files**: Quickly reopen, share, or remove your recently saved PDF and Word files without opening a file manager.
+- **Quick Scan (`+` Button)**: Tap the `+` button at the bottom of the screen to start scanning right away.
+
+### Scan, Edit & Save PDF
 
 - **Multi-Page Scanning**: Scan documents with automatic edge detection, manual corner adjustment, or import images from your gallery (up to 50 pages per scan).
 - **Add More Pages**: Append new pages to an existing scan at any time without starting over.
 - **Filters & Batch Apply**: Choose from 6 filters (*Original*, *Bright*, *Grayscale*, *Document*, *B & W*, *Warm*), with **Apply to all** to update every page at once.
-- **Arrange & Rotate**: Rotate pages in 90° steps, reorder pages by dragging or using buttons, and delete individual pages.
-- **Accidental-Exit Protection**: Confirmation dialogs ask before rescanning, clearing, or leaving unsaved pages.
-
-### Save as PDF
-
+- **Arrange & Rotate**: Rotate pages in 90° steps, reorder pages by dragging or using buttons, and delete individual pages with undo support.
+- **Page Layout & Watermark**: Save as **Standard** (1 page per sheet) or **ID Card Mode** (front and back placed neatly on one A4 page), with optional diagonal watermarks and quick date presets (*Verification*, *Copy*, *Confidential*).
 - **Two File Size Options**: Choose **Standard** for sharp prints and archives, or **Compact** for smaller files that are easier to share.
 - **Flexible Save Folder**: Saves to `Documents/LokaScan` by default, or to any folder you choose in Settings.
-- **Quick Open & Share**: Open or share the PDF right after saving.
 
-### Copy Text (OCR)
+### PDF Tools & Conversion
 
-- **Offline Text Recognition**: Read text from a single page or the entire document without an internet connection.
-- **Edit Before Copying**: Review or edit the detected text and copy it to your clipboard in one tap.
+- **Add Watermark to Existing PDF**: Place a repeating diagonal watermark on any PDF saved on your phone without changing the original file.
+- **Merge PDF**: Combine multiple PDF files into one and arrange the file order before saving, while keeping the original text sharp.
+- **Reorder PDF Pages**: Open an existing PDF to rearrange pages, rotate 90°, or remove unwanted pages and save as a new file.
+- **Compress PDF**: Make large PDF files smaller with **Light**, **Medium (Recommended)**, or **Extreme** compression and see the size before and after saving.
+- **PDF to Images**: Save every page of a PDF as a JPEG image in `Pictures/LokaScan`.
+- **PDF to Word (`.docx`)**: Turn a PDF (including scanned pages) into an editable Word document saved directly on your phone.
+
+### Extract Text
+
+- **From Camera, Photo, or PDF**: Read text from newly scanned pages, saved photos, or PDF files without opening the PDF editor.
+- **Edit, Copy & Share**: Review or edit the detected text, copy it to your clipboard, or share it in one tap.
 
 ### Settings
 
 - **Languages**: Switch between **Bahasa Indonesia** and **English** at any time without losing your current scan.
 - **Themes**: Choose **Auto**, **Light**, **Dark**, or **Deep Dark** (pure black for AMOLED screens).
-- **Save Location & App Info**: Pick your PDF save folder and view the app version and open-source licenses.
+- **Save Location & App Info**: Pick your save folder and view the app version and open-source licenses.
 
 ---
 
@@ -72,7 +83,9 @@ Everything runs on your phone, no internet connection, no account, and no cloud 
 | **State & Lifecycle** | `lifecycle-viewmodel-compose`, Kotlin Coroutines, `StateFlow` | UI state and background file work |
 | **Document Scanner** | `play-services-mlkit-document-scanner:16.0.0-beta1` | Edge detection, corner adjustment, and gallery import |
 | **On-Device OCR** | `com.google.mlkit:text-recognition:16.0.1` | Offline Latin text recognition |
-| **Image & PDF Engine** | Android `BitmapFactory`, `Matrix`, `ColorMatrix`, `PdfDocument` | Filtering, rotation, and A4 PDF rendering |
+| **Image & PDF Rendering** | Android `BitmapFactory`, `Matrix`, `ColorMatrix`, `PdfDocument`, `PdfRenderer` | Filtering, rotation, ID Card layout, watermarks, and PDF-to-JPEG rendering |
+| **Lossless PDF Tools** | `com.tom-roush:pdfbox-android:2.0.27.0` (Apache 2.0) | Offline lossless PDF merge, page reorder/rotate, image recompression, and digital text extraction |
+| **Word (`.docx`) Writer** | Built-in JVM `java.util.zip.ZipOutputStream` | Lightweight OOXML `.docx` generation with zero extra dependencies |
 | **File Saving** | Android `MediaStore.Files` & Storage Access Framework | Saves to `Documents/LokaScan` or a user-chosen folder |
 | **Build System** | Gradle `9.9.3`, AGP `9.5.3`, R8 | 64-bit (`arm64-v8a`) APK builds |
 
@@ -131,7 +144,7 @@ Workflow [`.github/workflows/android-build.yml`](.github/workflows/android-build
 
 #### Signed Release APK (Pre-release)
 
-On `push` (`main`, `master`, `v*`) and `workflow_dispatch`, CI builds a signed release APK (`LokaScan-v1.3.1-arm64-v8a.apk` and `.sha256`), uploads it as `lokascan-release-apk`, and publishes it to **GitHub Releases** as a **pre-release** (not marked as Latest) when all 4 repository secrets are configured:
+On `push` (`main`, `master`, `v*`) and `workflow_dispatch`, CI builds a signed release APK (`LokaScan-v1.4.0-arm64-v8a.apk` and `.sha256`), uploads it as `lokascan-release-apk`, and publishes it to **GitHub Releases** as a **pre-release** (not marked as Latest) when all 4 repository secrets are configured:
 
 <div align="center">
 

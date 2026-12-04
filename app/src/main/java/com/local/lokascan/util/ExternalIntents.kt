@@ -7,6 +7,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import com.local.lokascan.MIME_PDF
 import com.local.lokascan.R
 
 fun copyTextToClipboard(
@@ -18,20 +19,82 @@ fun copyTextToClipboard(
     clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
 }
 
-fun openPdfExternally(
+fun openDocumentExternally(
     activity: Activity,
     uri: Uri,
+    mimeType: String,
     onError: (String) -> Unit,
 ) {
+    val resolvedMime = mimeType.trim().ifBlank { MIME_PDF }
     val intent = Intent(Intent.ACTION_VIEW).apply {
-        setDataAndType(uri, "application/pdf")
+        setDataAndType(uri, resolvedMime)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
     try {
         activity.startActivity(intent)
     } catch (_: ActivityNotFoundException) {
-        onError(activity.getString(R.string.error_open_pdf_unavailable))
+        val errorRes = if (resolvedMime == MIME_PDF) {
+            R.string.error_open_pdf_unavailable
+        } else {
+            R.string.error_open_document_unavailable
+        }
+        onError(activity.getString(errorRes))
+    } catch (_: SecurityException) {
+        val errorRes = if (resolvedMime == MIME_PDF) {
+            R.string.error_pdf_unreadable
+        } else {
+            R.string.error_recent_file_missing
+        }
+        onError(activity.getString(errorRes))
     }
+}
+
+fun shareDocumentExternally(
+    activity: Activity,
+    uri: Uri,
+    mimeType: String,
+    onError: (String) -> Unit,
+) {
+    val resolvedMime = mimeType.trim().ifBlank { MIME_PDF }
+    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+        type = resolvedMime
+        putExtra(Intent.EXTRA_STREAM, uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    val chooserTitleRes = if (resolvedMime == MIME_PDF) {
+        R.string.share_pdf_chooser_title
+    } else {
+        R.string.share_document_chooser_title
+    }
+    val chooser = Intent.createChooser(
+        sendIntent,
+        activity.getString(chooserTitleRes),
+    )
+    try {
+        activity.startActivity(chooser)
+    } catch (_: ActivityNotFoundException) {
+        val errorRes = if (resolvedMime == MIME_PDF) {
+            R.string.error_share_pdf_unavailable
+        } else {
+            R.string.error_share_document_unavailable
+        }
+        onError(activity.getString(errorRes))
+    } catch (_: SecurityException) {
+        val errorRes = if (resolvedMime == MIME_PDF) {
+            R.string.error_pdf_unreadable
+        } else {
+            R.string.error_recent_file_missing
+        }
+        onError(activity.getString(errorRes))
+    }
+}
+
+fun openPdfExternally(
+    activity: Activity,
+    uri: Uri,
+    onError: (String) -> Unit,
+) {
+    openDocumentExternally(activity, uri, MIME_PDF, onError)
 }
 
 fun sharePdfExternally(
@@ -39,20 +102,7 @@ fun sharePdfExternally(
     uri: Uri,
     onError: (String) -> Unit,
 ) {
-    val sendIntent = Intent(Intent.ACTION_SEND).apply {
-        type = "application/pdf"
-        putExtra(Intent.EXTRA_STREAM, uri)
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-    val chooser = Intent.createChooser(
-        sendIntent,
-        activity.getString(R.string.share_pdf_chooser_title),
-    )
-    try {
-        activity.startActivity(chooser)
-    } catch (_: ActivityNotFoundException) {
-        onError(activity.getString(R.string.error_share_pdf_unavailable))
-    }
+    shareDocumentExternally(activity, uri, MIME_PDF, onError)
 }
 
 fun shareTextExternally(

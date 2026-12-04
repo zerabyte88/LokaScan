@@ -566,7 +566,7 @@ private fun AboutDeveloperCard(
 
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 AboutDetailRow(
                     label = stringResource(R.string.settings_app_version),
@@ -679,17 +679,17 @@ private fun AboutDetailRow(
     val lokaColors = LokaTheme.colors
     val rowModifier = Modifier
         .fillMaxWidth()
+        .heightIn(min = 36.dp)
         .then(
             if (onClick != null) {
                 Modifier
-                    .heightIn(min = 48.dp)
                     .clip(MaterialTheme.shapes.small)
                     .clickable(role = Role.Button, onClick = onClick)
             } else {
                 Modifier
             },
         )
-        .padding(vertical = 4.dp)
+        .padding(vertical = 6.dp)
 
     Row(
         modifier = rowModifier,

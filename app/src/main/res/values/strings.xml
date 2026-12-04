@@ -3,7 +3,23 @@
     <string name="app_name">LokaScan</string>
 
     <string name="empty_title">Pindai Dokumen</string>
-    <string name="empty_subtitle">Susun halaman jadi PDF atau ambil teksnya dengan cepat.</string>
+    <string name="empty_subtitle">Ketuk tombol + di bawah untuk memindai dokumen baru.</string>
+
+    <string name="quick_tool_watermark">Watermark PDF</string>
+    <string name="quick_tool_id_card">Mode ID Card</string>
+    <string name="quick_tool_pdf_to_images">PDF ke Gambar</string>
+    <string name="quick_tool_extract_text">Ekstrak Teks</string>
+    <string name="quick_tool_merge_pdf">Gabung PDF</string>
+    <string name="quick_tool_reorder_pdf">Atur PDF</string>
+    <string name="quick_tool_compress_pdf">Kompres PDF</string>
+    <string name="quick_tool_pdf_to_word">PDF ke Word</string>
+    <string name="recent_exports_title">Dokumen terakhir</string>
+    <string name="action_clear_recent">Bersihkan</string>
+    <string name="action_remove_recent">Hapus dari daftar</string>
+    <plurals name="recent_page_count_short_plural">
+        <item quantity="one">%1$d hal</item>
+        <item quantity="other">%1$d hal</item>
+    </plurals>
 
     <string name="action_scan_document">Pindai dokumen</string>
     <string name="action_add_pages">Tambah halaman</string>
@@ -11,9 +27,7 @@
     <string name="action_clear_session">Bersihkan</string>
     <string name="action_back">Kembali</string>
     <string name="action_save_pdf">Simpan PDF</string>
-    <string name="action_read_text">Baca teks</string>
     <string name="action_edit_page">Atur halaman %1$s</string>
-    <string name="action_read_page_text">Baca teks halaman %1$s</string>
     <string name="action_delete_page">Hapus halaman %1$s</string>
     <string name="action_open_pdf">Buka PDF</string>
     <string name="action_share_pdf">Bagikan</string>
@@ -27,6 +41,11 @@
     <string name="action_rotate">Putar</string>
     <string name="action_move_left">Kiri</string>
     <string name="action_move_right">Kanan</string>
+    <string name="action_move_up">Pindah ke atas</string>
+    <string name="action_move_down">Pindah ke bawah</string>
+    <string name="action_remove_file">Hapus %1$s</string>
+    <string name="action_compress">Kompres</string>
+    <string name="action_convert">Konversi</string>
     <string name="action_delete">Hapus</string>
     <string name="action_apply_filter_all">Terapkan ke semua</string>
     <string name="action_undo">Urungkan</string>
@@ -59,6 +78,9 @@
         <item quantity="other">Ada %1$d halaman yang belum disimpan sebagai PDF. Jika kembali ke beranda, sesi ini akan dibersihkan.</item>
     </plurals>
     <string name="confirm_leave_action">Keluar</string>
+    <string name="confirm_leave_tool_title">Keluar tanpa menyimpan?</string>
+    <string name="confirm_leave_tool_message">Perubahan yang belum disimpan akan dibatalkan. File asli tetap aman.</string>
+    <string name="confirm_leave_tool_action">Keluar</string>
 
     <string name="editor_page_title">Halaman %1$s</string>
     <string name="editor_rotation_format">%1$d°</string>
@@ -79,6 +101,55 @@
     <string name="pdf_quality_standard_desc">Tajam dan jernih untuk cetak atau arsip</string>
     <string name="pdf_quality_compact_title">Ringkas</string>
     <string name="pdf_quality_compact_desc">Ukuran berkas lebih kecil, cepat dibagikan</string>
+    <string name="save_dialog_layout_section">Tata letak halaman</string>
+    <string name="pdf_layout_standard_title">Normal</string>
+    <string name="pdf_layout_standard_desc">1 gambar per halaman PDF</string>
+    <string name="pdf_layout_id_card_title">ID Card (2 dalam 1 A4)</string>
+    <string name="pdf_layout_id_card_desc">Depan &amp; belakang tersusun atas-bawah di A4</string>
+    <string name="save_dialog_watermark_section">Watermark (opsional)</string>
+    <string name="save_dialog_watermark_placeholder">Contoh: Hanya untuk verifikasi</string>
+    <string name="action_clear_watermark">Hapus watermark</string>
+    <string name="watermark_dialog_title">Tambah Watermark PDF</string>
+    <string name="watermark_dialog_label">Teks watermark</string>
+    <string name="watermark_preset_verification_label">Verifikasi</string>
+    <string name="watermark_preset_verification_text">HANYA UNTUK VERIFIKASI — %1$s</string>
+    <string name="watermark_preset_copy_label">Salinan</string>
+    <string name="watermark_preset_copy_text">SALINAN — %1$s</string>
+    <string name="watermark_preset_confidential_label">Rahasia</string>
+    <string name="watermark_preset_confidential_text">RAHASIA</string>
+
+    <string name="extract_text_source_title">Pilih sumber teks</string>
+    <string name="extract_text_source_scan_title">Pindai kamera / galeri</string>
+    <string name="extract_text_source_scan_desc">Foto dokumen baru atau pilih dari galeri pemindai</string>
+    <string name="extract_text_source_file_title">Pilih file gambar atau PDF</string>
+    <string name="extract_text_source_file_desc">Ambil teks dari foto atau PDF yang tersimpan</string>
+
+    <string name="merge_screen_title">Gabung PDF</string>
+    <string name="merge_screen_subtitle">Atur urutan file sebelum digabungkan</string>
+    <string name="merge_action_add_files">Tambah PDF</string>
+    <string name="merge_action_save">Gabung &amp; Simpan</string>
+    <string name="merge_need_two_files">Pilih minimal 2 file PDF untuk digabungkan.</string>
+    <string name="merge_dialog_title">Simpan PDF gabungan</string>
+
+    <string name="reorder_screen_title">Atur Halaman PDF</string>
+    <string name="reorder_screen_subtitle">Ketuk putar atau hapus, tahan dan geser untuk ubah urutan</string>
+    <string name="reorder_dialog_title">Simpan PDF hasil edit</string>
+    <string name="reorder_no_pages_left">Minimal 1 halaman diperlukan untuk menyimpan PDF.</string>
+
+    <string name="compress_dialog_title">Kompres PDF</string>
+    <string name="compress_original_info">%1$s • %2$s</string>
+    <string name="compress_level_section">Tingkat kompresi</string>
+    <string name="compress_level_light_title">Ringan</string>
+    <string name="compress_level_light_desc">Kualitas tinggi, sedikit mengecilkan ukuran</string>
+    <string name="compress_level_medium_title">Sedang (Disarankan)</string>
+    <string name="compress_level_medium_desc">Seimbang antara ketajaman dan ukuran kecil</string>
+    <string name="compress_level_extreme_title">Ekstrem</string>
+    <string name="compress_level_extreme_desc">Ukuran terkecil untuk batas unggah ketat</string>
+
+    <string name="pdf_to_word_dialog_title">Ubah PDF ke Word</string>
+    <string name="pdf_to_word_dialog_suffix">.docx</string>
+    <string name="pdf_to_word_dialog_helper">Berkas disimpan ke %1$s sebagai dokumen Word lokal</string>
+    <string name="pdf_to_word_dialog_note">Mengekstrak teks PDF (termasuk halaman hasil scan via OCR) agar siap diedit di Word. Tata letak kompleks dapat disesuaikan.</string>
 
     <string name="ocr_sheet_title">Teks hasil baca</string>
     <plurals name="ocr_char_count_plural">
@@ -99,10 +170,26 @@
     <string name="status_page_restored">Halaman dipulihkan</string>
     <string name="status_task_cancelled">Proses dibatalkan</string>
     <string name="status_image_saved">Gambar tersimpan di Pictures/LokaScan sebagai %1$s</string>
+    <string name="status_converting_pdf_images_progress">Mengubah halaman %1$d dari %2$d ke gambar…</string>
+    <plurals name="status_pdf_images_saved_plural">
+        <item quantity="one">%1$d gambar disimpan ke Pictures/LokaScan</item>
+        <item quantity="other">%1$d gambar disimpan ke Pictures/LokaScan</item>
+    </plurals>
+    <string name="status_loading_pdf">Membaca PDF…</string>
+    <string name="status_merging_pdf_progress">Menggabungkan file %1$d dari %2$d…</string>
+    <string name="status_reordering_pdf_progress">Menyusun halaman %1$d dari %2$d…</string>
+    <string name="status_compressing_pdf">Mengompres PDF…</string>
+    <string name="status_compressing_pdf_progress">Mengompres halaman %1$d dari %2$d…</string>
+    <string name="status_pdf_compressed">Tersimpan: %1$s → %2$s</string>
+    <string name="status_pdf_compressed_no_reduction">PDF tersimpan (%1$s), ukuran sudah optimal.</string>
+    <string name="status_converting_pdf_word">Mengubah PDF ke Word…</string>
+    <string name="status_converting_pdf_word_progress">Mengubah halaman %1$d dari %2$d ke Word…</string>
 
     <string name="cd_page_preview">Pratinjau halaman %1$s</string>
     <string name="cd_empty_illustration">Ilustrasi tumpukan kertas dokumen</string>
     <string name="cd_developer_avatar">Avatar pengembang zerabyte88</string>
+    <string name="cd_recent_pdf_icon">Dokumen PDF</string>
+    <string name="cd_recent_docx_icon">Dokumen Word</string>
 
     <string name="error_scan_empty">Tidak ada halaman yang diterima dari pemindai</string>
     <string name="error_scanner_unavailable">Pemindai dokumen tidak dapat dibuka di perangkat ini</string>
@@ -112,8 +199,21 @@
     <string name="error_share_text_unavailable">Tidak ada aplikasi untuk membagikan teks</string>
     <string name="error_open_link_unavailable">Tidak ada browser untuk membuka tautan</string>
     <string name="error_folder_permission_failed">Folder tidak mendukung izin penyimpanan permanen. Pilih folder lain.</string>
+    <string name="error_recent_file_missing">File tidak ditemukan atau sudah dipindahkan.</string>
+    <string name="error_pdf_password_protected">PDF yang dilindungi kata sandi tidak dapat diproses.</string>
+    <string name="error_pdf_unreadable">File PDF tidak dapat dibaca.</string>
+    <string name="error_pdf_empty_pages">File PDF tidak memiliki halaman.</string>
+    <string name="error_no_pages_for_pdf">Tidak ada halaman untuk dibuat PDF.</string>
+    <string name="error_read_page_image_failed">Gagal membaca gambar halaman %1$d.</string>
+    <string name="error_encode_pdf_page_jpeg_failed">Gagal menyimpan halaman %1$d sebagai gambar.</string>
+    <string name="error_merge_no_files">Tidak ada file PDF untuk digabungkan.</string>
+    <string name="error_reorder_invalid_page">Halaman %1$d tidak ditemukan di file PDF.</string>
+    <string name="error_pdf_no_text_for_word">Tidak ada teks yang ditemukan di PDF ini.</string>
+    <string name="error_open_document_unavailable">Tidak ada aplikasi untuk membuka dokumen ini.</string>
+    <string name="error_share_document_unavailable">Tidak ada aplikasi untuk membagikan dokumen ini.</string>
     <string name="share_pdf_chooser_title">Bagikan PDF</string>
     <string name="share_text_chooser_title">Bagikan teks</string>
+    <string name="share_document_chooser_title">Bagikan dokumen</string>
 
     <plurals name="msg_pages_added_plural">
         <item quantity="one">%1$d halaman ditambahkan</item>
@@ -130,11 +230,13 @@
     <string name="msg_saved_pdf">Tersimpan di %1$s sebagai %2$s</string>
     <string name="msg_folder_inaccessible">Folder penyimpanan tidak dapat diakses. Pilih ulang folder di Pengaturan.</string>
     <string name="msg_save_pdf_failed">Gagal menyimpan PDF: %1$s</string>
+    <string name="msg_saved_docx">Word tersimpan di %1$s: %2$s</string>
+    <string name="msg_save_docx_failed">Gagal menyimpan file Word: %1$s</string>
     <string name="msg_no_pages_ocr">Tidak ada halaman untuk dipindai teks</string>
     <string name="msg_ocr_page_label">Halaman %1$d</string>
     <string name="msg_ocr_all_pages_label">Semua halaman (%1$d)</string>
+    <string name="msg_ocr_document_label">Teks — %1$s</string>
     <string name="msg_ocr_no_text_doc">Tidak ada teks terbaca pada dokumen</string>
-    <string name="msg_ocr_no_text_page">Tidak ada teks terbaca pada halaman %1$d</string>
     <string name="msg_ocr_failed">OCR gagal: %1$s</string>
     <string name="msg_generic_error">terjadi kesalahan</string>
     <string name="msg_source_pdf_unreadable">File PDF hasil scan tidak dapat dibaca</string>
@@ -158,6 +260,7 @@
     <string name="save_location_custom_title">Folder pilihan</string>
     <string name="save_location_custom_desc_empty">Pilih folder lain di penyimpanan perangkat</string>
     <string name="save_location_custom_desc_selected">Aktif: %1$s</string>
+    <string name="fallback_folder_label">Folder</string>
     <string name="settings_about_title">Tentang aplikasi</string>
     <string name="settings_app_version">Versi aplikasi</string>
     <string name="settings_version_format">v%1$s</string>

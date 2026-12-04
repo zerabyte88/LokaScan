@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.res.Configuration
 import android.os.LocaleList
 import androidx.compose.runtime.Immutable
+import java.net.URLDecoder
+import java.net.URLEncoder
 import java.util.Locale
 
 enum class AppLanguage(val code: String, val nativeName: String) {
@@ -29,6 +31,90 @@ enum class AppThemeMode(val key: String) {
 }
 
 const val DEFAULT_SAVE_LOCATION_LABEL = "Documents/LokaScan"
+const val MAX_RECENT_EXPORTS = 10
+private const val RECENT_EXPORTS_CHARSET = "UTF-8"
+
+@Immutable
+data class RecentExport(
+    val uri: String,
+    val fileName: String,
+    val locationLabel: String,
+    val pageCount: Int,
+    val savedAtMillis: Long,
+    val mimeType: String = MIME_PDF,
+)
+
+fun prependRecentExport(
+    existing: List<RecentExport>,
+    entry: RecentExport,
+    maxItems: Int = MAX_RECENT_EXPORTS,
+): List<RecentExport> {
+    if (maxItems <= 0) return emptyList()
+    val cleanUri = entry.uri.trim()
+    if (cleanUri.isEmpty()) return existing.take(maxItems)
+    val normalizedEntry = if (cleanUri == entry.uri) entry else entry.copy(uri = cleanUri)
+    return buildList(minOf(existing.size + 1, maxItems)) {
+        add(normalizedEntry)
+        val seen = hashSetOf(cleanUri)
+        for (item in existing) {
+            if (size >= maxItems) break
+            if (seen.add(item.uri)) {
+                add(item)
+            }
+        }
+    }
+}
+
+fun encodeRecentExports(items: List<RecentExport>): String {
+    if (items.isEmpty()) return ""
+    return items.mapNotNull { item ->
+        val cleanUri = item.uri.trim()
+        if (cleanUri.isEmpty()) return@mapNotNull null
+        listOf(
+            URLEncoder.encode(cleanUri, RECENT_EXPORTS_CHARSET),
+            URLEncoder.encode(item.fileName, RECENT_EXPORTS_CHARSET),
+            URLEncoder.encode(item.locationLabel, RECENT_EXPORTS_CHARSET),
+            item.pageCount.coerceAtLeast(0).toString(),
+            item.savedAtMillis.coerceAtLeast(0L).toString(),
+            URLEncoder.encode(item.mimeType.trim().ifBlank { MIME_PDF }, RECENT_EXPORTS_CHARSET),
+        ).joinToString(separator = "\t")
+    }.joinToString(separator = "\n")
+}
+
+fun decodeRecentExports(raw: String?): List<RecentExport> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return raw.lineSequence().mapNotNull { line ->
+        if (line.isBlank()) return@mapNotNull null
+        val parts = line.split('\t')
+        if (parts.size < 5) return@mapNotNull null
+        val uri = runCatching { URLDecoder.decode(parts[0], RECENT_EXPORTS_CHARSET) }
+            .getOrNull()?.trim()
+        if (uri.isNullOrEmpty()) return@mapNotNull null
+        val fileName = runCatching { URLDecoder.decode(parts[1], RECENT_EXPORTS_CHARSET) }
+            .getOrNull() ?: return@mapNotNull null
+        val locationLabel = runCatching { URLDecoder.decode(parts[2], RECENT_EXPORTS_CHARSET) }
+            .getOrNull() ?: return@mapNotNull null
+        val pageCount = parts[3].trim().toIntOrNull()?.takeIf { it >= 0 }
+            ?: return@mapNotNull null
+        val savedAtMillis = parts[4].trim().toLongOrNull()?.takeIf { it >= 0L }
+            ?: return@mapNotNull null
+        val mimeType = parts.getOrNull(5)
+            ?.let { encodedMime ->
+                runCatching { URLDecoder.decode(encodedMime, RECENT_EXPORTS_CHARSET) }.getOrNull()
+            }
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: MIME_PDF
+        RecentExport(
+            uri = uri,
+            fileName = fileName,
+            locationLabel = locationLabel,
+            pageCount = pageCount,
+            savedAtMillis = savedAtMillis,
+            mimeType = mimeType,
+        )
+    }.toList()
+}
 
 @Immutable
 sealed interface PdfSaveLocation {
@@ -68,6 +154,7 @@ object AppPreferences {
     private const val KEY_THEME_MODE = "app_theme_mode"
     private const val KEY_SAVE_LOCATION_URI = "pdf_save_location_uri"
     private const val KEY_SAVE_LOCATION_NAME = "pdf_save_location_name"
+    private const val KEY_RECENT_EXPORTS = "recent_exports"
 
     fun getLanguage(context: Context): AppLanguage {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -98,8 +185,10 @@ object AppPreferences {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val treeUri = prefs.getString(KEY_SAVE_LOCATION_URI, null)?.trim().orEmpty()
         if (treeUri.isEmpty()) return PdfSaveLocation.DefaultDocuments
+        val fallbackLabel = createLocalizedContext(context, getLanguage(context))
+            .getString(R.string.fallback_folder_label)
         val displayName = prefs.getString(KEY_SAVE_LOCATION_NAME, null)?.trim().orEmpty()
-            .ifBlank { "Folder" }
+            .ifBlank { fallbackLabel }
         return PdfSaveLocation.CustomFolder(treeUri = treeUri, displayName = displayName)
     }
 
@@ -117,11 +206,52 @@ object AppPreferences {
             setDefaultSaveLocation(context)
             return
         }
-        val cleanName = displayName.trim().ifBlank { "Folder" }
+        val fallbackLabel = createLocalizedContext(context, getLanguage(context))
+            .getString(R.string.fallback_folder_label)
+        val cleanName = displayName.trim().ifBlank { fallbackLabel }
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_SAVE_LOCATION_URI, cleanUri)
             .putString(KEY_SAVE_LOCATION_NAME, cleanName)
+            .apply()
+    }
+
+    fun getRecentExports(context: Context): List<RecentExport> {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return decodeRecentExports(prefs.getString(KEY_RECENT_EXPORTS, null))
+    }
+
+    fun saveRecentExports(context: Context, items: List<RecentExport>) {
+        val encoded = encodeRecentExports(items.take(MAX_RECENT_EXPORTS))
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .apply {
+                if (encoded.isEmpty()) {
+                    remove(KEY_RECENT_EXPORTS)
+                } else {
+                    putString(KEY_RECENT_EXPORTS, encoded)
+                }
+            }
+            .apply()
+    }
+
+    fun addRecentExport(context: Context, entry: RecentExport): List<RecentExport> {
+        val updated = prependRecentExport(getRecentExports(context), entry, MAX_RECENT_EXPORTS)
+        saveRecentExports(context, updated)
+        return updated
+    }
+
+    fun removeRecentExport(context: Context, uri: String): List<RecentExport> {
+        val cleanUri = uri.trim()
+        val updated = getRecentExports(context).filterNot { it.uri == cleanUri }
+        saveRecentExports(context, updated)
+        return updated
+    }
+
+    fun clearRecentExports(context: Context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_RECENT_EXPORTS)
             .apply()
     }
 

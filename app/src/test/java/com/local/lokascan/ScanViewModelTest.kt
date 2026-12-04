@@ -2,6 +2,10 @@ package com.local.lokascan
 
 import com.local.lokascan.ui.APP_LICENSES
 import com.local.lokascan.ui.theme.resolveIsDarkTheme
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.nio.charset.StandardCharsets
+import java.util.zip.ZipInputStream
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -533,5 +537,484 @@ class ScanViewModelTest {
         assertEquals("10", formatTwoDigitPageNumber(10))
         assertEquals("LokaScan_20261203_091500_p03.jpg", defaultJpegFileName("20261203_091500", 3))
         assertEquals("LokaScan_20261203_091500_p12.jpg", defaultJpegFileName("20261203_091500", 12))
+    }
+
+    @Test
+    fun prependRecentExport_ordersNewestFirstDeduplicatesByUriAndCapsAtMax() {
+        val initial = (1..10).map { i ->
+            RecentExport(
+                uri = "content://docs/$i",
+                fileName = "Doc_$i.pdf",
+                locationLabel = DEFAULT_SAVE_LOCATION_LABEL,
+                pageCount = i,
+                savedAtMillis = i * 1000L,
+            )
+        }
+
+        // Prepending an existing URI moves it to index 0 with updated metadata and no duplicate
+        val updatedExisting = RecentExport(
+            uri = "content://docs/5",
+            fileName = "Doc_5_updated.pdf",
+            locationLabel = "Documents/Custom",
+            pageCount = 12,
+            savedAtMillis = 50_000L,
+        )
+        val deduped = prependRecentExport(initial, updatedExisting)
+        assertEquals(MAX_RECENT_EXPORTS, deduped.size)
+        assertEquals(updatedExisting, deduped.first())
+        assertEquals(1, deduped.count { it.uri == "content://docs/5" })
+        assertEquals("content://docs/1", deduped[1].uri)
+        assertEquals("content://docs/10", deduped.last().uri)
+
+        // Prepending a brand-new URI drops the oldest entry beyond MAX_RECENT_EXPORTS (10)
+        val newest = RecentExport(
+            uri = "content://docs/11",
+            fileName = "Doc_11.pdf",
+            locationLabel = DEFAULT_SAVE_LOCATION_LABEL,
+            pageCount = 2,
+            savedAtMillis = 60_000L,
+        )
+        val capped = prependRecentExport(deduped, newest)
+        assertEquals(MAX_RECENT_EXPORTS, capped.size)
+        assertEquals(newest, capped.first())
+        assertFalse(capped.any { it.uri == "content://docs/10" })
+
+        // Blank URI is ignored and maxItems <= 0 yields empty list
+        val blankEntry = newest.copy(uri = "   ")
+        assertEquals(capped, prependRecentExport(capped, blankEntry))
+        assertTrue(prependRecentExport(capped, newest, maxItems = 0).isEmpty())
+        assertTrue(prependRecentExport(capped, newest, maxItems = -1).isEmpty())
+    }
+
+    @Test
+    fun encodeAndDecodeRecentExports_roundTripsSpecialCharsAndIgnoresCorruptLines() {
+        val entries = listOf(
+            RecentExport(
+                uri = "content://com.example.docs/tree/primary%3ADocs/document/1?a=1&b=2",
+                fileName = "Faktur Pajak\t2026\nFinal (100%)+Salinan.pdf",
+                locationLabel = "Documents/Arsip & Pajak",
+                pageCount = 4,
+                savedAtMillis = 1_764_800_000_000L,
+            ),
+            RecentExport(
+                uri = "content://com.example.docs/2",
+                fileName = "KTP_Verifikasi.pdf",
+                locationLabel = DEFAULT_SAVE_LOCATION_LABEL,
+                pageCount = 1,
+                savedAtMillis = 1_764_800_123_456L,
+            ),
+        )
+
+        val encoded = encodeRecentExports(entries)
+        assertEquals(entries, decodeRecentExports(encoded))
+
+        // Blank/null input returns empty
+        assertEquals("", encodeRecentExports(emptyList()))
+        assertTrue(decodeRecentExports(null).isEmpty())
+        assertTrue(decodeRecentExports("").isEmpty())
+        assertTrue(decodeRecentExports("   \n\t\n  ").isEmpty())
+
+        // Corrupt lines are skipped without dropping valid lines
+        val mixed = listOf(
+            "too\tfew\tfields",
+            "content%3A%2F%2Fbad-percent\t%ZZbad\tLoc\t2\t100",
+            "content%3A%2F%2Fneg-pages\tDoc.pdf\tLoc\t-1\t100",
+            "content%3A%2F%2Fbad-time\tDoc.pdf\tLoc\t2\tnotLong",
+            "\tBlankUri.pdf\tLoc\t2\t100",
+            encoded,
+        ).joinToString("\n")
+        assertEquals(entries, decodeRecentExports(mixed))
+    }
+
+    @Test
+    fun calculateIdCardSlotRects_buildsSymmetricTopAndBottomSlotsAt72PercentWidth() {
+        val (topSlot, bottomSlot) = PageImageProcessor.calculateIdCardSlotRects(
+            pageWidth = 1240,
+            pageHeight = 1754,
+            margin = 36,
+            gap = 54,
+        )
+
+        assertEquals(4, topSlot.size)
+        assertEquals(4, bottomSlot.size)
+
+        // Printable width = 1240 - 72 = 1168; 72% ≈ 841, centered symmetrically
+        val topWidth = topSlot[2] - topSlot[0]
+        val bottomWidth = bottomSlot[2] - bottomSlot[0]
+        assertEquals(841, topWidth)
+        assertEquals(topWidth, bottomWidth)
+        assertEquals(topSlot[0], bottomSlot[0])
+        assertEquals(topSlot[2], bottomSlot[2])
+        assertTrue(topSlot[0] >= 36 && topSlot[2] <= 1240 - 36)
+        assertTrue(kotlin.math.abs(topSlot[0] - (1240 - topSlot[2])) <= 1)
+
+        // Vertical symmetry, exact gap, no overlap, within margins
+        val topHeight = topSlot[3] - topSlot[1]
+        val bottomHeight = bottomSlot[3] - bottomSlot[1]
+        assertEquals(topHeight, bottomHeight)
+        assertTrue(topHeight > 0)
+        assertEquals(54, bottomSlot[1] - topSlot[3])
+        assertTrue(topSlot[1] >= 36 && bottomSlot[3] <= 1754 - 36)
+
+        // Degenerate dimensions never produce negative or inverted rects
+        val (tinyTop, tinyBottom) = PageImageProcessor.calculateIdCardSlotRects(
+            pageWidth = 0,
+            pageHeight = 0,
+            margin = -10,
+            gap = 500,
+        )
+        assertTrue(tinyTop[2] > tinyTop[0] && tinyTop[3] > tinyTop[1])
+        assertTrue(tinyBottom[2] > tinyBottom[0] && tinyBottom[3] > tinyBottom[1])
+    }
+
+    @Test
+    fun sanitizeWatermarkText_collapsesWhitespaceAndEnforcesMaxLength() {
+        assertEquals("", PageImageProcessor.sanitizeWatermarkText("   \n\t  "))
+        assertEquals(
+            "HANYA UNTUK VERIFIKASI 04/12/2026",
+            PageImageProcessor.sanitizeWatermarkText("  HANYA\n\tUNTUK   VERIFIKASI  04/12/2026  "),
+        )
+        assertEquals("a".repeat(80), PageImageProcessor.sanitizeWatermarkText("a".repeat(120)))
+        assertEquals("hello", PageImageProcessor.sanitizeWatermarkText("hello world", maxLength = 6))
+        assertEquals("", PageImageProcessor.sanitizeWatermarkText("CONFIDENTIAL", maxLength = 0))
+    }
+
+    @Test
+    fun calculatePdfRenderSize_scalesProportionallyAndHandlesInvalidDimensions() {
+        // Portrait A4 (595 x 842 pt) scaled to max 2048px
+        val (portraitW, portraitH) = PageImageProcessor.calculatePdfRenderSize(595, 842, 2048)
+        assertEquals(2048, portraitH)
+        assertEquals(1447, portraitW)
+
+        // Landscape scaled to max 1000px
+        val (landW, landH) = PageImageProcessor.calculatePdfRenderSize(800, 400, 1000)
+        assertEquals(1000, landW)
+        assertEquals(500, landH)
+
+        // Square scaled down
+        assertEquals(512 to 512, PageImageProcessor.calculatePdfRenderSize(1024, 1024, 512))
+
+        // Invalid page dimensions fall back safely to square safeMax
+        assertEquals(1024 to 1024, PageImageProcessor.calculatePdfRenderSize(0, 842, 1024))
+        assertEquals(1024 to 1024, PageImageProcessor.calculatePdfRenderSize(595, -10, 1024))
+        assertEquals(1 to 1, PageImageProcessor.calculatePdfRenderSize(595, 842, 0))
+    }
+
+    @Test
+    fun shouldCopySourcePdf_onlyAllowsDirectCopyWhenUnmodifiedStandardAndNoWatermark() {
+        assertTrue(
+            shouldCopySourcePdf(
+                hasPages = true,
+                hasSourcePdf = true,
+                quality = PdfQuality.STANDARD,
+                hasEdits = false,
+                layoutMode = PdfLayoutMode.STANDARD,
+                watermarkText = "",
+            ),
+        )
+        assertTrue(
+            shouldCopySourcePdf(
+                hasPages = true,
+                hasSourcePdf = true,
+                quality = PdfQuality.STANDARD,
+                hasEdits = false,
+                layoutMode = PdfLayoutMode.STANDARD,
+                watermarkText = "   ",
+            ),
+        )
+        // PDF-only scan (no individual page bitmaps) still copies when standard and no watermark
+        assertTrue(
+            shouldCopySourcePdf(
+                hasPages = false,
+                hasSourcePdf = true,
+                quality = PdfQuality.COMPACT,
+                hasEdits = true,
+                layoutMode = PdfLayoutMode.STANDARD,
+                watermarkText = "",
+            ),
+        )
+        // Any modification, compact quality with pages, ID Card layout, watermark, or missing source disables copy
+        assertFalse(
+            shouldCopySourcePdf(
+                hasPages = true,
+                hasSourcePdf = false,
+                quality = PdfQuality.STANDARD,
+                hasEdits = false,
+                layoutMode = PdfLayoutMode.STANDARD,
+                watermarkText = "",
+            ),
+        )
+        assertFalse(
+            shouldCopySourcePdf(
+                hasPages = true,
+                hasSourcePdf = true,
+                quality = PdfQuality.COMPACT,
+                hasEdits = false,
+                layoutMode = PdfLayoutMode.STANDARD,
+                watermarkText = "",
+            ),
+        )
+        assertFalse(
+            shouldCopySourcePdf(
+                hasPages = true,
+                hasSourcePdf = true,
+                quality = PdfQuality.STANDARD,
+                hasEdits = true,
+                layoutMode = PdfLayoutMode.STANDARD,
+                watermarkText = "",
+            ),
+        )
+        assertFalse(
+            shouldCopySourcePdf(
+                hasPages = true,
+                hasSourcePdf = true,
+                quality = PdfQuality.STANDARD,
+                hasEdits = false,
+                layoutMode = PdfLayoutMode.ID_CARD,
+                watermarkText = "",
+            ),
+        )
+        assertFalse(
+            shouldCopySourcePdf(
+                hasPages = true,
+                hasSourcePdf = true,
+                quality = PdfQuality.STANDARD,
+                hasEdits = false,
+                layoutMode = PdfLayoutMode.STANDARD,
+                watermarkText = "CONFIDENTIAL",
+            ),
+        )
+    }
+
+    @Test
+    fun defaultWatermarkedPdfName_sanitizesStripsPdfSuffixAndFallsBack() {
+        val ts = "20261204_100000"
+        assertEquals("Kontrak 2026_watermark", defaultWatermarkedPdfName("Kontrak 2026.pdf", ts))
+        assertEquals("Nota_watermark", defaultWatermarkedPdfName("Nota.PDF.pdf", ts))
+        assertEquals("Surat_Resmi_watermark", defaultWatermarkedPdfName("Surat/Resmi:*.pdf", ts))
+        assertEquals("LokaScan_${ts}_watermark", defaultWatermarkedPdfName("", ts))
+        assertEquals("LokaScan_${ts}_watermark", defaultWatermarkedPdfName("///:::.pdf", ts))
+
+        val longName = "x".repeat(140)
+        val result = defaultWatermarkedPdfName(longName, ts)
+        assertTrue(result.endsWith("_watermark"))
+        assertEquals(100, result.length)
+    }
+
+    @Test
+    fun pdfPageImageFileName_padsDigitsAccordingToTotalPagesAndSanitizesStem() {
+        assertEquals("Laporan_p01.jpg", pdfPageImageFileName("Laporan.pdf", pageNumber = 1, totalPages = 5))
+        assertEquals("Laporan_p09.jpg", pdfPageImageFileName("Laporan.PDF", pageNumber = 9, totalPages = 99))
+        assertEquals("Laporan_p007.jpg", pdfPageImageFileName("Laporan.pdf", pageNumber = 7, totalPages = 120))
+        assertEquals("Laporan_p120.jpg", pdfPageImageFileName("Laporan.pdf", pageNumber = 120, totalPages = 120))
+        assertEquals("Surat_2026_p02.jpg", pdfPageImageFileName("Surat/2026:*.pdf", pageNumber = 2, totalPages = 10))
+        assertEquals("LokaScan_p01.jpg", pdfPageImageFileName("   ", pageNumber = 0, totalPages = 0))
+    }
+
+    @Test
+    fun formatFileSizeBytes_formatsBytesKilobytesMegabytesAndGigabytes() {
+        assertEquals("0 B", formatFileSizeBytes(-100L))
+        assertEquals("0 B", formatFileSizeBytes(0L))
+        assertEquals("512 B", formatFileSizeBytes(512L))
+        assertEquals("1023 B", formatFileSizeBytes(1023L))
+        assertEquals("1.0 KB", formatFileSizeBytes(1024L))
+        assertEquals("1.5 KB", formatFileSizeBytes(1536L))
+        assertEquals("1.0 MB", formatFileSizeBytes(1024L * 1024L))
+        assertEquals("2.5 MB", formatFileSizeBytes(2_621_440L))
+        assertEquals("1.00 GB", formatFileSizeBytes(1024L * 1024L * 1024L))
+        assertEquals("1.25 GB", formatFileSizeBytes(1_342_177_280L))
+    }
+
+    @Test
+    fun applyPdfPageRotation_normalizesCombinedQuarterTurns() {
+        assertEquals(90, applyPdfPageRotation(0, 90))
+        assertEquals(0, applyPdfPageRotation(270, 90))
+        assertEquals(0, applyPdfPageRotation(180, 180))
+        assertEquals(270, applyPdfPageRotation(0, -90))
+        assertEquals(90, applyPdfPageRotation(90, 360))
+        assertEquals(180, applyPdfPageRotation(270, 270))
+    }
+
+    @Test
+    fun pdfToolsDefaultNames_sanitizeStripPdfSuffixTruncateAndFallback() {
+        val ts = "20261204_102000"
+        assertEquals("LokaScan_Merged_$ts", defaultMergedPdfName(ts))
+
+        assertEquals("Laporan 2026_edited", defaultEditedPdfName("Laporan 2026.pdf", ts))
+        assertEquals("Nota_edited", defaultEditedPdfName("Nota.PDF.pdf", ts))
+        assertEquals("Surat_Resmi_edited", defaultEditedPdfName("Surat/Resmi:*.pdf", ts))
+        assertEquals("LokaScan_${ts}_edited", defaultEditedPdfName("   ", ts))
+        val longEdited = defaultEditedPdfName("a".repeat(150), ts)
+        assertTrue(longEdited.endsWith("_edited"))
+        assertEquals(100, longEdited.length)
+
+        assertEquals("Arsip Scan_compressed", defaultCompressedPdfName("Arsip Scan.pdf", ts))
+        assertEquals("Faktur_compressed", defaultCompressedPdfName("Faktur.PDF", ts))
+        assertEquals("LokaScan_${ts}_compressed", defaultCompressedPdfName("///:::.pdf", ts))
+        val longCompressed = defaultCompressedPdfName("b".repeat(150), ts)
+        assertTrue(longCompressed.endsWith("_compressed"))
+        assertEquals(100, longCompressed.length)
+    }
+
+    @Test
+    fun buildInitialPdfPageOperations_mapsZeroBasedIndicesAndHandlesNonPositiveCounts() {
+        assertTrue(buildInitialPdfPageOperations(-5).isEmpty())
+        assertTrue(buildInitialPdfPageOperations(0).isEmpty())
+        assertEquals(
+            listOf(
+                PdfPageOperation(originalPageIndex = 0, extraRotationDegrees = 0),
+                PdfPageOperation(originalPageIndex = 1, extraRotationDegrees = 0),
+                PdfPageOperation(originalPageIndex = 2, extraRotationDegrees = 0),
+            ),
+            buildInitialPdfPageOperations(3),
+        )
+    }
+
+    @Test
+    fun pdfCompressionLevel_andPhase2LicenseAndBusyCancelAreConsistent() {
+        assertTrue(PdfCompressionLevel.LIGHT.jpegQuality > PdfCompressionLevel.MEDIUM.jpegQuality)
+        assertTrue(PdfCompressionLevel.MEDIUM.jpegQuality > PdfCompressionLevel.EXTREME.jpegQuality)
+        assertTrue(PdfCompressionLevel.LIGHT.maxImageDimensionPx > PdfCompressionLevel.MEDIUM.maxImageDimensionPx)
+        assertTrue(PdfCompressionLevel.MEDIUM.maxImageDimensionPx > PdfCompressionLevel.EXTREME.maxImageDimensionPx)
+
+        val pdfBoxEntry = APP_LICENSES.firstOrNull { it.name == "PdfBox-Android" }
+        assertNotNull(pdfBoxEntry)
+        assertEquals("com.tom-roush:pdfbox-android", pdfBoxEntry!!.artifacts)
+        assertEquals("Apache License 2.0", pdfBoxEntry.licenseType)
+
+        val cancelling = applyCancelActiveTaskState(
+            state = ScanUiState(busyTaskKind = BusyTaskKind.COMPRESSING_PDF, isSavingPdf = true),
+            cancelledMessage = "Cancelled",
+            nextMessageId = 9L,
+        )
+        assertEquals(BusyTaskKind.NONE, cancelling.busyTaskKind)
+        assertFalse(cancelling.isSavingPdf)
+    }
+
+    @Test
+    fun docxWriter_escapeXml_escapesSpecialCharsAndStripsIllegalControlChars() {
+        assertEquals("", DocxWriter.escapeXml(""))
+        assertEquals(
+            "A &amp; B &lt;tag attr=&quot;1&quot;&gt;it&apos;s&lt;/tag&gt;",
+            DocxWriter.escapeXml("""A & B <tag attr="1">it's</tag>"""),
+        )
+        // Keeps \t, \n, \r and valid characters; removes illegal XML 1.0 control chars and noncharacters
+        val dirty = "OK\tline1\nline2\r\u0000\u0008\u000B\u000C\u001F\uFFFE\uFFFFEnd"
+        assertEquals("OK\tline1\nline2\rEnd", DocxWriter.escapeXml(dirty))
+
+        // Valid surrogate pair preserved; lone surrogates stripped
+        val withSurrogates = "Doc \uD83D\uDCC4 \uD800lone\uDC00"
+        assertEquals("Doc \uD83D\uDCC4 lone", DocxWriter.escapeXml(withSurrogates))
+    }
+
+    @Test
+    fun docxWriter_sanitizeDocxFileNameAndDefaultStem_handlesExtensionsIllegalCharsAndFallback() {
+        val ts = "20261204_103000"
+        assertEquals("Kontrak 2026", DocxWriter.defaultDocxStem("Kontrak 2026.pdf", ts))
+        assertEquals("Kontrak 2026", DocxWriter.defaultDocxStem("Kontrak 2026.DOCX", ts))
+        assertEquals("Nota", DocxWriter.defaultDocxStem("Nota.pdf.docx", ts))
+        assertEquals("Surat_Resmi", DocxWriter.defaultDocxStem("Surat/Resmi:*.pdf", ts))
+        assertEquals("LokaScan_$ts", DocxWriter.defaultDocxStem("   ", ts))
+        assertEquals("LokaScan_$ts", DocxWriter.defaultDocxStem("///:::.docx", ts))
+
+        assertEquals("Kontrak 2026.docx", DocxWriter.sanitizeDocxFileName("Kontrak 2026", ts))
+        assertEquals("Kontrak 2026.docx", DocxWriter.sanitizeDocxFileName("Kontrak 2026.docx", ts))
+        assertEquals("Kontrak 2026.docx", DocxWriter.sanitizeDocxFileName("Kontrak 2026.PDF", ts))
+        assertEquals("LokaScan_$ts.docx", DocxWriter.sanitizeDocxFileName("", ts))
+
+        val longName = "d".repeat(150)
+        assertEquals("${"d".repeat(100)}.docx", DocxWriter.sanitizeDocxFileName(longName, ts))
+    }
+
+    @Test
+    fun docxWriter_writePagesToDocx_buildsValidOoxmlZipWithPageBreaksAndEmptySafety() {
+        fun readZipEntries(pages: List<String>): Map<String, String> {
+            val out = ByteArrayOutputStream()
+            DocxWriter.writePagesToDocx(pages, out)
+            val entries = linkedMapOf<String, String>()
+            ZipInputStream(ByteArrayInputStream(out.toByteArray()), StandardCharsets.UTF_8).use { zip ->
+                while (true) {
+                    val entry = zip.nextEntry ?: break
+                    entries[entry.name] = zip.readBytes().toString(StandardCharsets.UTF_8)
+                    zip.closeEntry()
+                }
+            }
+            return entries
+        }
+
+        val multiPageEntries = readZipEntries(
+            listOf(
+                "Baris 1 & <judul>\r\nBaris 2 \"kutip\"",
+                "Halaman 2 'selesai'\u0000",
+            ),
+        )
+        assertEquals(
+            setOf(
+                "[Content_Types].xml",
+                "_rels/.rels",
+                "word/_rels/document.xml.rels",
+                "word/styles.xml",
+                "word/document.xml",
+            ),
+            multiPageEntries.keys,
+        )
+        val docXml = multiPageEntries.getValue("word/document.xml")
+        assertTrue(docXml.contains("Baris 1 &amp; &lt;judul&gt;"))
+        assertTrue(docXml.contains("Baris 2 &quot;kutip&quot;"))
+        assertTrue(docXml.contains("""<w:br w:type="page"/>"""))
+        assertTrue(docXml.contains("Halaman 2 &apos;selesai&apos;"))
+        assertFalse(docXml.contains('\u0000'))
+        assertTrue(docXml.contains("<w:sectPr>"))
+
+        val emptyEntries = readZipEntries(emptyList())
+        assertEquals(5, emptyEntries.size)
+        val emptyDocXml = emptyEntries.getValue("word/document.xml")
+        assertTrue(emptyDocXml.contains("<w:p/>"))
+        assertTrue(emptyDocXml.contains("<w:sectPr>"))
+        assertFalse(emptyDocXml.contains("""<w:br w:type="page"/>"""))
+    }
+
+    @Test
+    fun decodeRecentExports_preservesLegacy5FieldPdfRowsAndRoundTripsDocxMimeType() {
+        // Legacy 5-field row (no mimeType column) decodes cleanly as MIME_PDF
+        val legacyRow = "content%3A%2F%2Fdocs%2Flegacy\tLaporan.pdf\tDocuments%2FLokaScan\t3\t1764800000000"
+        val legacyDecoded = decodeRecentExports(legacyRow)
+        assertEquals(1, legacyDecoded.size)
+        assertEquals(
+            RecentExport(
+                uri = "content://docs/legacy",
+                fileName = "Laporan.pdf",
+                locationLabel = DEFAULT_SAVE_LOCATION_LABEL,
+                pageCount = 3,
+                savedAtMillis = 1_764_800_000_000L,
+                mimeType = MIME_PDF,
+            ),
+            legacyDecoded.first(),
+        )
+
+        // Blank 6th field also defaults to MIME_PDF
+        val blankMimeRow = "$legacyRow\t   "
+        assertEquals(MIME_PDF, decodeRecentExports(blankMimeRow).first().mimeType)
+
+        // 6-field round-trip with both MIME_DOCX and MIME_PDF
+        val mixed = listOf(
+            RecentExport(
+                uri = "content://docs/word/1",
+                fileName = "Kontrak.docx",
+                locationLabel = DEFAULT_SAVE_LOCATION_LABEL,
+                pageCount = 5,
+                savedAtMillis = 1_764_800_200_000L,
+                mimeType = MIME_DOCX,
+            ),
+            RecentExport(
+                uri = "content://docs/pdf/2",
+                fileName = "Scan.pdf",
+                locationLabel = "Documents/Arsip",
+                pageCount = 2,
+                savedAtMillis = 1_764_800_100_000L,
+                mimeType = MIME_PDF,
+            ),
+        )
+        assertEquals(mixed, decodeRecentExports(encodeRecentExports(mixed)))
     }
 }

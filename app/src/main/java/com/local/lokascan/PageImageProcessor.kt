@@ -10,12 +10,17 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.ParcelFileDescriptor
+import androidx.annotation.StringRes
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -31,7 +36,120 @@ enum class PdfQuality(
     COMPACT(shortSidePx = 827, longSidePx = 1169, marginPx = 24, preferRgb565 = true),
 }
 
+enum class PdfLayoutMode {
+    STANDARD,
+    ID_CARD,
+}
+
 object PageImageProcessor {
+    private val WHITESPACE_RUN_REGEX = Regex("\\s+")
+
+    fun sanitizeWatermarkText(raw: String, maxLength: Int = 80): String {
+        if (maxLength <= 0) return ""
+        val collapsed = raw.replace(WHITESPACE_RUN_REGEX, " ").trim()
+        return if (collapsed.length <= maxLength) {
+            collapsed
+        } else {
+            collapsed.take(maxLength).trimEnd()
+        }
+    }
+
+    fun calculateIdCardSlotRects(
+        pageWidth: Int,
+        pageHeight: Int,
+        margin: Int,
+        gap: Int,
+    ): Pair<IntArray, IntArray> {
+        val safeWidth = pageWidth.coerceAtLeast(1)
+        val safeHeight = pageHeight.coerceAtLeast(1)
+        val safeMargin = margin.coerceAtLeast(0)
+        val safeGap = gap.coerceAtLeast(0)
+
+        val availWidth = (safeWidth - safeMargin * 2).coerceAtLeast(1)
+        val availHeight = (safeHeight - safeMargin * 2).coerceAtLeast(1)
+
+        val slotWidth = (availWidth * 0.72f).roundToInt().coerceIn(1, availWidth)
+        val left = safeMargin + (availWidth - slotWidth) / 2
+        val right = left + slotWidth
+
+        val effectiveGap = safeGap.coerceAtMost((availHeight - 2).coerceAtLeast(0))
+        val slotHeight = ((availHeight - effectiveGap) / 2).coerceAtLeast(1)
+        val totalSlotsHeight = slotHeight * 2 + effectiveGap
+        val topStart = safeMargin + ((availHeight - totalSlotsHeight) / 2).coerceAtLeast(0)
+
+        val topSlot = intArrayOf(left, topStart, right, topStart + slotHeight)
+        val bottomTop = topStart + slotHeight + effectiveGap
+        val bottomSlot = intArrayOf(left, bottomTop, right, bottomTop + slotHeight)
+        return topSlot to bottomSlot
+    }
+
+    fun calculatePdfRenderSize(
+        pageWidthPt: Int,
+        pageHeightPt: Int,
+        maxDimensionPx: Int,
+    ): Pair<Int, Int> {
+        val safeMax = maxDimensionPx.coerceAtLeast(1)
+        if (pageWidthPt <= 0 || pageHeightPt <= 0) {
+            return safeMax to safeMax
+        }
+        val longest = max(pageWidthPt, pageHeightPt)
+        val scale = safeMax.toFloat() / longest.toFloat()
+        val outWidth = (pageWidthPt * scale).roundToInt().coerceIn(1, safeMax)
+        val outHeight = (pageHeightPt * scale).roundToInt().coerceIn(1, safeMax)
+        return outWidth to outHeight
+    }
+
+    fun drawWatermarkOnCanvas(
+        canvas: Canvas,
+        pageWidth: Int,
+        pageHeight: Int,
+        text: String,
+    ) {
+        val cleanText = sanitizeWatermarkText(text)
+        if (cleanText.isEmpty() || pageWidth <= 0 || pageHeight <= 0) return
+
+        val minDim = minOf(pageWidth, pageHeight).toFloat()
+        val baseTextSize = (minDim * 0.042f).coerceIn(14f, 64f)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(52, 48, 48, 48)
+            textSize = baseTextSize
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+
+        val maxStampWidth = pageWidth * 0.82f
+        val measuredWidth = paint.measureText(cleanText)
+        if (measuredWidth > maxStampWidth && measuredWidth > 0f) {
+            paint.textSize = (baseTextSize * (maxStampWidth / measuredWidth)).coerceAtLeast(12f)
+        }
+
+        val finalTextWidth = paint.measureText(cleanText).coerceAtLeast(paint.textSize * 2f)
+        val stepX = (finalTextWidth + minDim * 0.22f).coerceAtLeast(minDim * 0.35f)
+        val stepY = (paint.textSize * 5.2f).coerceAtLeast(minDim * 0.20f)
+        val diagonal = hypot(pageWidth.toDouble(), pageHeight.toDouble()).toFloat()
+
+        canvas.save()
+        try {
+            canvas.translate(pageWidth / 2f, pageHeight / 2f)
+            canvas.rotate(-35f)
+
+            var rowIndex = 0
+            var y = -diagonal
+            while (y <= diagonal) {
+                val xOffset = if (rowIndex % 2 == 0) 0f else stepX / 2f
+                var x = -diagonal + xOffset
+                while (x <= diagonal) {
+                    canvas.drawText(cleanText, x, y, paint)
+                    x += stepX
+                }
+                y += stepY
+                rowIndex++
+            }
+        } finally {
+            canvas.restore()
+        }
+    }
+
     fun normalizeRotation(degrees: Int): Int {
         val normalized = ((degrees % 360) + 360) % 360
         return ((normalized + 45) / 90 * 90) % 360
@@ -237,71 +355,174 @@ object PageImageProcessor {
         language: AppLanguage = AppLanguage.ID,
         onPageProgress: (current: Int, total: Int) -> Unit = { _, _ -> },
         isCancelled: () -> Boolean = { false },
+        layoutMode: PdfLayoutMode = PdfLayoutMode.STANDARD,
+        watermarkText: String = "",
     ) {
         if (pages.isEmpty()) {
-            throw IOException(
-                if (language == AppLanguage.EN) {
-                    "No pages to create PDF"
-                } else {
-                    "Tidak ada halaman untuk dibuat PDF"
-                },
-            )
+            throw IOException(localizedError(context, language, R.string.error_no_pages_for_pdf))
         }
 
+        val cleanWatermark = sanitizeWatermarkText(watermarkText)
         val pdfDocument = PdfDocument()
         val drawPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
         try {
-            pages.forEachIndexed { index, page ->
-                if (isCancelled()) {
-                    throw CancellationException("PDF export cancelled")
-                }
-                onPageProgress(index + 1, pages.size)
+            when (layoutMode) {
+                PdfLayoutMode.STANDARD -> {
+                    pages.forEachIndexed { index, page ->
+                        if (isCancelled()) {
+                            throw CancellationException("PDF export cancelled")
+                        }
+                        onPageProgress(index + 1, pages.size)
 
-                val bitmap = decodeTransformedBitmap(
-                    context = context,
-                    uri = page.uri,
-                    rotationDegrees = page.rotationDegrees,
-                    filter = page.filter,
-                    maxDimensionPx = quality.longSidePx,
-                    preferRgb565 = quality.preferRgb565,
-                ) ?: throw IOException(
-                    if (language == AppLanguage.EN) {
-                        "Failed to read image on page ${index + 1}"
-                    } else {
-                        "Gagal membaca gambar halaman ${index + 1}"
-                    },
-                )
+                        val bitmap = decodeTransformedBitmap(
+                            context = context,
+                            uri = page.uri,
+                            rotationDegrees = page.rotationDegrees,
+                            filter = page.filter,
+                            maxDimensionPx = quality.longSidePx,
+                            preferRgb565 = quality.preferRgb565,
+                        ) ?: throw IOException(
+                            localizedError(
+                                context,
+                                language,
+                                R.string.error_read_page_image_failed,
+                                index + 1,
+                            ),
+                        )
 
-                try {
-                    if (isCancelled()) {
-                        throw CancellationException("PDF export cancelled")
+                        try {
+                            if (isCancelled()) {
+                                throw CancellationException("PDF export cancelled")
+                            }
+
+                            val isLandscape = bitmap.width > bitmap.height
+                            val pageWidth = if (isLandscape) quality.longSidePx else quality.shortSidePx
+                            val pageHeight = if (isLandscape) quality.shortSidePx else quality.longSidePx
+
+                            val pageInfo = PdfDocument.PageInfo.Builder(
+                                pageWidth,
+                                pageHeight,
+                                index + 1,
+                            ).create()
+                            val pdfPage = pdfDocument.startPage(pageInfo)
+                            pdfPage.canvas.drawColor(Color.WHITE)
+
+                            val fit = calculateFitRect(
+                                srcWidth = bitmap.width,
+                                srcHeight = bitmap.height,
+                                dstWidth = pageWidth,
+                                dstHeight = pageHeight,
+                                margin = quality.marginPx,
+                            )
+                            val dstRect = Rect(fit[0], fit[1], fit[2], fit[3])
+                            pdfPage.canvas.drawBitmap(bitmap, null, dstRect, drawPaint)
+                            if (cleanWatermark.isNotEmpty()) {
+                                drawWatermarkOnCanvas(
+                                    canvas = pdfPage.canvas,
+                                    pageWidth = pageWidth,
+                                    pageHeight = pageHeight,
+                                    text = cleanWatermark,
+                                )
+                            }
+                            pdfDocument.finishPage(pdfPage)
+                        } finally {
+                            if (!bitmap.isRecycled) {
+                                bitmap.recycle()
+                            }
+                        }
                     }
+                }
 
-                    val isLandscape = bitmap.width > bitmap.height
-                    val pageWidth = if (isLandscape) quality.longSidePx else quality.shortSidePx
-                    val pageHeight = if (isLandscape) quality.shortSidePx else quality.longSidePx
-
-                    val pageInfo = PdfDocument.PageInfo.Builder(
-                        pageWidth,
-                        pageHeight,
-                        index + 1,
-                    ).create()
-                    val pdfPage = pdfDocument.startPage(pageInfo)
-                    pdfPage.canvas.drawColor(Color.WHITE)
-
-                    val fit = calculateFitRect(
-                        srcWidth = bitmap.width,
-                        srcHeight = bitmap.height,
-                        dstWidth = pageWidth,
-                        dstHeight = pageHeight,
+                PdfLayoutMode.ID_CARD -> {
+                    val pageWidth = quality.shortSidePx
+                    val pageHeight = quality.longSidePx
+                    val gapPx = (quality.marginPx * 1.5f).roundToInt().coerceAtLeast(24)
+                    val (topSlot, bottomSlot) = calculateIdCardSlotRects(
+                        pageWidth = pageWidth,
+                        pageHeight = pageHeight,
                         margin = quality.marginPx,
+                        gap = gapPx,
                     )
-                    val dstRect = Rect(fit[0], fit[1], fit[2], fit[3])
-                    pdfPage.canvas.drawBitmap(bitmap, null, dstRect, drawPaint)
-                    pdfDocument.finishPage(pdfPage)
-                } finally {
-                    if (!bitmap.isRecycled) {
-                        bitmap.recycle()
+                    val slots = arrayOf(topSlot, bottomSlot)
+                    val slotMaxDim = max(topSlot[2] - topSlot[0], topSlot[3] - topSlot[1])
+
+                    var inputPageIndex = 0
+                    pages.chunked(2).forEachIndexed { sheetIndex, chunk ->
+                        val decodedBitmaps = ArrayList<Bitmap>(chunk.size)
+                        try {
+                            for (page in chunk) {
+                                if (isCancelled()) {
+                                    throw CancellationException("PDF export cancelled")
+                                }
+                                val pageNumber = inputPageIndex + 1
+                                onPageProgress(pageNumber, pages.size)
+                                val bitmap = decodeTransformedBitmap(
+                                    context = context,
+                                    uri = page.uri,
+                                    rotationDegrees = page.rotationDegrees,
+                                    filter = page.filter,
+                                    maxDimensionPx = slotMaxDim,
+                                    preferRgb565 = quality.preferRgb565,
+                                ) ?: throw IOException(
+                                    localizedError(
+                                        context,
+                                        language,
+                                        R.string.error_read_page_image_failed,
+                                        pageNumber,
+                                    ),
+                                )
+                                decodedBitmaps.add(bitmap)
+                                inputPageIndex++
+                            }
+
+                            if (isCancelled()) {
+                                throw CancellationException("PDF export cancelled")
+                            }
+
+                            val pageInfo = PdfDocument.PageInfo.Builder(
+                                pageWidth,
+                                pageHeight,
+                                sheetIndex + 1,
+                            ).create()
+                            val pdfPage = pdfDocument.startPage(pageInfo)
+                            pdfPage.canvas.drawColor(Color.WHITE)
+
+                            decodedBitmaps.forEachIndexed { slotIndex, bitmap ->
+                                val slot = slots[slotIndex]
+                                val slotWidth = slot[2] - slot[0]
+                                val slotHeight = slot[3] - slot[1]
+                                val fit = calculateFitRect(
+                                    srcWidth = bitmap.width,
+                                    srcHeight = bitmap.height,
+                                    dstWidth = slotWidth,
+                                    dstHeight = slotHeight,
+                                    margin = 0,
+                                )
+                                val dstRect = Rect(
+                                    slot[0] + fit[0],
+                                    slot[1] + fit[1],
+                                    slot[0] + fit[2],
+                                    slot[1] + fit[3],
+                                )
+                                pdfPage.canvas.drawBitmap(bitmap, null, dstRect, drawPaint)
+                            }
+
+                            if (cleanWatermark.isNotEmpty()) {
+                                drawWatermarkOnCanvas(
+                                    canvas = pdfPage.canvas,
+                                    pageWidth = pageWidth,
+                                    pageHeight = pageHeight,
+                                    text = cleanWatermark,
+                                )
+                            }
+                            pdfDocument.finishPage(pdfPage)
+                        } finally {
+                            for (bitmap in decodedBitmaps) {
+                                if (!bitmap.isRecycled) {
+                                    bitmap.recycle()
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -314,6 +535,239 @@ object PageImageProcessor {
             outputStream.flush()
         } finally {
             pdfDocument.close()
+        }
+    }
+
+    @PublishedApi
+    internal class PdfRendererHandle(
+        val renderer: PdfRenderer,
+        private val pfd: ParcelFileDescriptor,
+        private val tempFile: File?,
+    ) {
+        fun closeQuietly() {
+            runCatching { renderer.close() }
+            runCatching { pfd.close() }
+            tempFile?.let { file -> runCatching { file.delete() } }
+        }
+    }
+
+    @PublishedApi
+    internal fun openPdfRendererHandle(context: Context, pdfUri: Uri): PdfRendererHandle {
+        var tempFile: File? = null
+        var activePfd: ParcelFileDescriptor? = null
+        try {
+            val directPfd = try {
+                openPdfFileDescriptor(context, pdfUri)
+            } catch (_: IOException) {
+                null
+            }
+
+            if (directPfd != null) {
+                activePfd = directPfd
+                try {
+                    return PdfRendererHandle(PdfRenderer(directPfd), directPfd, null)
+                } catch (e: IOException) {
+                    runCatching { directPfd.close() }
+                    activePfd = null
+                    val copied = copyUriToTempPdf(context, pdfUri) ?: throw e
+                    tempFile = copied
+                    val fallbackPfd = ParcelFileDescriptor.open(copied, ParcelFileDescriptor.MODE_READ_ONLY)
+                    activePfd = fallbackPfd
+                    return PdfRendererHandle(PdfRenderer(fallbackPfd), fallbackPfd, copied)
+                }
+            } else {
+                val copied = copyUriToTempPdf(context, pdfUri)
+                    ?: throw IOException(
+                        localizedError(
+                            context,
+                            AppPreferences.getLanguage(context),
+                            R.string.error_pdf_unreadable,
+                        ),
+                    )
+                tempFile = copied
+                val fallbackPfd = ParcelFileDescriptor.open(copied, ParcelFileDescriptor.MODE_READ_ONLY)
+                activePfd = fallbackPfd
+                return PdfRendererHandle(PdfRenderer(fallbackPfd), fallbackPfd, copied)
+            }
+        } catch (t: Throwable) {
+            runCatching { activePfd?.close() }
+            tempFile?.let { file -> runCatching { file.delete() } }
+            throw t
+        }
+    }
+
+    inline fun <T> withPdfRenderer(
+        context: Context,
+        pdfUri: Uri,
+        block: (PdfRenderer) -> T,
+    ): T {
+        val handle = openPdfRendererHandle(context, pdfUri)
+        return try {
+            block(handle.renderer)
+        } finally {
+            handle.closeQuietly()
+        }
+    }
+
+    internal fun renderPdfPageToBitmap(
+        page: PdfRenderer.Page,
+        maxDimensionPx: Int,
+        renderMode: Int = PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY,
+    ): Bitmap {
+        val (renderWidth, renderHeight) = calculatePdfRenderSize(
+            pageWidthPt = page.width,
+            pageHeightPt = page.height,
+            maxDimensionPx = maxDimensionPx,
+        )
+        val bitmap = Bitmap.createBitmap(renderWidth, renderHeight, Bitmap.Config.ARGB_8888)
+        return try {
+            Canvas(bitmap).drawColor(Color.WHITE)
+            page.render(bitmap, null, null, renderMode)
+            bitmap
+        } catch (t: Throwable) {
+            if (!bitmap.isRecycled) {
+                bitmap.recycle()
+            }
+            throw t
+        }
+    }
+
+    fun writeWatermarkedPdfFromPdf(
+        context: Context,
+        sourcePdfUri: Uri,
+        outputStream: OutputStream,
+        watermarkText: String,
+        quality: PdfQuality = PdfQuality.STANDARD,
+        language: AppLanguage = AppLanguage.ID,
+        onPageProgress: (current: Int, total: Int) -> Unit = { _, _ -> },
+        isCancelled: () -> Boolean = { false },
+    ): Int {
+        val cleanWatermark = sanitizeWatermarkText(watermarkText)
+        return withPdfRenderer(context, sourcePdfUri) { renderer ->
+            val totalPages = renderer.pageCount
+            if (totalPages <= 0) {
+                throw IOException(localizedError(context, language, R.string.error_pdf_empty_pages))
+            }
+
+            val pdfDocument = PdfDocument()
+            val drawPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+            try {
+                for (pageIndex in 0 until totalPages) {
+                    if (isCancelled()) {
+                        throw CancellationException("PDF watermark cancelled")
+                    }
+                    onPageProgress(pageIndex + 1, totalPages)
+
+                    val bitmap = renderer.openPage(pageIndex).use { page ->
+                        renderPdfPageToBitmap(
+                            page = page,
+                            maxDimensionPx = quality.longSidePx,
+                            renderMode = PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY,
+                        )
+                    }
+
+                    try {
+                        if (isCancelled()) {
+                            throw CancellationException("PDF watermark cancelled")
+                        }
+                        val pageWidth = bitmap.width
+                        val pageHeight = bitmap.height
+                        val pageInfo = PdfDocument.PageInfo.Builder(
+                            pageWidth,
+                            pageHeight,
+                            pageIndex + 1,
+                        ).create()
+                        val pdfPage = pdfDocument.startPage(pageInfo)
+                        pdfPage.canvas.drawColor(Color.WHITE)
+                        pdfPage.canvas.drawBitmap(bitmap, 0f, 0f, drawPaint)
+                        if (cleanWatermark.isNotEmpty()) {
+                            drawWatermarkOnCanvas(
+                                canvas = pdfPage.canvas,
+                                pageWidth = pageWidth,
+                                pageHeight = pageHeight,
+                                text = cleanWatermark,
+                            )
+                        }
+                        pdfDocument.finishPage(pdfPage)
+                    } finally {
+                        if (!bitmap.isRecycled) {
+                            bitmap.recycle()
+                        }
+                    }
+                }
+
+                if (isCancelled()) {
+                    throw CancellationException("PDF watermark cancelled")
+                }
+
+                pdfDocument.writeTo(outputStream)
+                outputStream.flush()
+                totalPages
+            } finally {
+                pdfDocument.close()
+            }
+        }
+    }
+
+    fun renderPdfPagesAsJpeg(
+        context: Context,
+        sourcePdfUri: Uri,
+        maxDimensionPx: Int = 2048,
+        jpegQuality: Int = 92,
+        onPageProgress: (current: Int, total: Int) -> Unit = { _, _ -> },
+        isCancelled: () -> Boolean = { false },
+        onWritePage: (pageIndex: Int, totalPages: Int, writeTo: (OutputStream) -> Unit) -> Unit,
+    ): Int {
+        val clampedQuality = jpegQuality.coerceIn(1, 100)
+        return withPdfRenderer(context, sourcePdfUri) { renderer ->
+            val totalPages = renderer.pageCount
+            if (totalPages <= 0) return@withPdfRenderer 0
+
+            var writtenCount = 0
+            for (pageIndex in 0 until totalPages) {
+                if (isCancelled()) {
+                    throw CancellationException("PDF to images cancelled")
+                }
+                onPageProgress(pageIndex + 1, totalPages)
+
+                val bitmap = renderer.openPage(pageIndex).use { page ->
+                    renderPdfPageToBitmap(
+                        page = page,
+                        maxDimensionPx = maxDimensionPx,
+                        renderMode = PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY,
+                    )
+                }
+
+                try {
+                    if (isCancelled()) {
+                        throw CancellationException("PDF to images cancelled")
+                    }
+                    onWritePage(pageIndex, totalPages) { outputStream ->
+                        val compressed = bitmap.compress(
+                            Bitmap.CompressFormat.JPEG,
+                            clampedQuality,
+                            outputStream,
+                        )
+                        if (!compressed) {
+                            throw IOException(
+                                localizedError(
+                                    context,
+                                    AppPreferences.getLanguage(context),
+                                    R.string.error_encode_pdf_page_jpeg_failed,
+                                    pageIndex + 1,
+                                ),
+                            )
+                        }
+                        outputStream.flush()
+                    }
+                    writtenCount++
+                } finally {
+                    if (!bitmap.isRecycled) {
+                        bitmap.recycle()
+                    }
+                }
+            }
+            writtenCount
         }
     }
 
@@ -762,6 +1216,40 @@ object PageImageProcessor {
             if (acc > target) return i
         }
         return 255
+    }
+
+    private fun localizedError(
+        context: Context,
+        language: AppLanguage,
+        @StringRes resId: Int,
+        vararg args: Any,
+    ): String = AppPreferences.createLocalizedContext(context, language).getString(resId, *args)
+
+    private fun openPdfFileDescriptor(context: Context, pdfUri: Uri): ParcelFileDescriptor? {
+        if (pdfUri.scheme == "file") {
+            val file = pdfUri.path?.let(::File)?.takeIf { it.isFile }
+            if (file != null) {
+                return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+            }
+        }
+        return context.contentResolver.openFileDescriptor(pdfUri, "r")
+    }
+
+    private fun copyUriToTempPdf(context: Context, pdfUri: Uri): File? {
+        val input = openUriInputStream(context, pdfUri) ?: return null
+        val tempFile = File.createTempFile("lokascan_pdf_", ".pdf", context.cacheDir)
+        return try {
+            input.use { src ->
+                tempFile.outputStream().use { dst ->
+                    src.copyTo(dst)
+                    dst.flush()
+                }
+            }
+            tempFile
+        } catch (t: Throwable) {
+            runCatching { tempFile.delete() }
+            throw t
+        }
     }
 
     private fun openUriInputStream(context: Context, uri: Uri): InputStream? {

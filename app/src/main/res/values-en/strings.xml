@@ -3,7 +3,23 @@
     <string name="app_name">LokaScan</string>
 
     <string name="empty_title">Scan Documents</string>
-    <string name="empty_subtitle">Arrange pages into a PDF or extract text in seconds.</string>
+    <string name="empty_subtitle">Tap the + button below to scan a new document.</string>
+
+    <string name="quick_tool_watermark">Add Watermark</string>
+    <string name="quick_tool_id_card">ID Card Mode</string>
+    <string name="quick_tool_pdf_to_images">PDF to Images</string>
+    <string name="quick_tool_extract_text">Extract Text</string>
+    <string name="quick_tool_merge_pdf">Merge PDF</string>
+    <string name="quick_tool_reorder_pdf">Reorder PDF</string>
+    <string name="quick_tool_compress_pdf">Compress PDF</string>
+    <string name="quick_tool_pdf_to_word">PDF to Word</string>
+    <string name="recent_exports_title">Recent files</string>
+    <string name="action_clear_recent">Clear</string>
+    <string name="action_remove_recent">Remove from list</string>
+    <plurals name="recent_page_count_short_plural">
+        <item quantity="one">%1$d page</item>
+        <item quantity="other">%1$d pages</item>
+    </plurals>
 
     <string name="action_scan_document">Scan document</string>
     <string name="action_add_pages">Add pages</string>
@@ -11,9 +27,7 @@
     <string name="action_clear_session">Clear</string>
     <string name="action_back">Back</string>
     <string name="action_save_pdf">Save PDF</string>
-    <string name="action_read_text">Read text</string>
     <string name="action_edit_page">Edit page %1$s</string>
-    <string name="action_read_page_text">Read text on page %1$s</string>
     <string name="action_delete_page">Delete page %1$s</string>
     <string name="action_open_pdf">Open PDF</string>
     <string name="action_share_pdf">Share</string>
@@ -27,6 +41,11 @@
     <string name="action_rotate">Rotate</string>
     <string name="action_move_left">Left</string>
     <string name="action_move_right">Right</string>
+    <string name="action_move_up">Move up</string>
+    <string name="action_move_down">Move down</string>
+    <string name="action_remove_file">Remove %1$s</string>
+    <string name="action_compress">Compress</string>
+    <string name="action_convert">Convert</string>
     <string name="action_delete">Delete</string>
     <string name="action_apply_filter_all">Apply to all</string>
     <string name="action_undo">Undo</string>
@@ -59,6 +78,9 @@
         <item quantity="other">There are %1$d pages not yet saved as a PDF. Returning to the home screen will clear this session.</item>
     </plurals>
     <string name="confirm_leave_action">Leave</string>
+    <string name="confirm_leave_tool_title">Leave without saving?</string>
+    <string name="confirm_leave_tool_message">Unsaved changes will be discarded. Original files remain intact.</string>
+    <string name="confirm_leave_tool_action">Leave</string>
 
     <string name="editor_page_title">Page %1$s</string>
     <string name="editor_rotation_format">%1$d°</string>
@@ -79,6 +101,55 @@
     <string name="pdf_quality_standard_desc">Sharp and clear for printing or archiving</string>
     <string name="pdf_quality_compact_title">Compact</string>
     <string name="pdf_quality_compact_desc">Smaller file size, faster to share</string>
+    <string name="save_dialog_layout_section">Page layout</string>
+    <string name="pdf_layout_standard_title">Standard</string>
+    <string name="pdf_layout_standard_desc">1 image per PDF page</string>
+    <string name="pdf_layout_id_card_title">ID Card (2-in-1 A4)</string>
+    <string name="pdf_layout_id_card_desc">Front &amp; back arranged top-to-bottom on A4</string>
+    <string name="save_dialog_watermark_section">Watermark (optional)</string>
+    <string name="save_dialog_watermark_placeholder">e.g. For verification only</string>
+    <string name="action_clear_watermark">Clear watermark</string>
+    <string name="watermark_dialog_title">Add PDF Watermark</string>
+    <string name="watermark_dialog_label">Watermark text</string>
+    <string name="watermark_preset_verification_label">Verification</string>
+    <string name="watermark_preset_verification_text">FOR VERIFICATION ONLY — %1$s</string>
+    <string name="watermark_preset_copy_label">Copy</string>
+    <string name="watermark_preset_copy_text">COPY — %1$s</string>
+    <string name="watermark_preset_confidential_label">Confidential</string>
+    <string name="watermark_preset_confidential_text">CONFIDENTIAL</string>
+
+    <string name="extract_text_source_title">Choose text source</string>
+    <string name="extract_text_source_scan_title">Scan camera / gallery</string>
+    <string name="extract_text_source_scan_desc">Capture a new document or pick from scanner gallery</string>
+    <string name="extract_text_source_file_title">Pick image or PDF file</string>
+    <string name="extract_text_source_file_desc">Extract text from a saved image or PDF</string>
+
+    <string name="merge_screen_title">Merge PDF</string>
+    <string name="merge_screen_subtitle">Arrange file order before merging</string>
+    <string name="merge_action_add_files">Add PDF</string>
+    <string name="merge_action_save">Merge &amp; Save</string>
+    <string name="merge_need_two_files">Select at least 2 PDF files to merge.</string>
+    <string name="merge_dialog_title">Save merged PDF</string>
+
+    <string name="reorder_screen_title">Reorder PDF Pages</string>
+    <string name="reorder_screen_subtitle">Tap rotate or delete, hold and drag to reorder</string>
+    <string name="reorder_dialog_title">Save edited PDF</string>
+    <string name="reorder_no_pages_left">At least 1 page is required to save PDF.</string>
+
+    <string name="compress_dialog_title">Compress PDF</string>
+    <string name="compress_original_info">%1$s • %2$s</string>
+    <string name="compress_level_section">Compression level</string>
+    <string name="compress_level_light_title">Light</string>
+    <string name="compress_level_light_desc">High quality, modest size reduction</string>
+    <string name="compress_level_medium_title">Medium (Recommended)</string>
+    <string name="compress_level_medium_desc">Balanced sharpness and smaller size</string>
+    <string name="compress_level_extreme_title">Extreme</string>
+    <string name="compress_level_extreme_desc">Smallest size for strict upload limits</string>
+
+    <string name="pdf_to_word_dialog_title">Convert PDF to Word</string>
+    <string name="pdf_to_word_dialog_suffix">.docx</string>
+    <string name="pdf_to_word_dialog_helper">Saved to %1$s as a local Word document</string>
+    <string name="pdf_to_word_dialog_note">Extracts PDF text (including scanned pages via OCR) for editing in Word. Complex layouts may be simplified.</string>
 
     <string name="ocr_sheet_title">Extracted text</string>
     <plurals name="ocr_char_count_plural">
@@ -99,10 +170,26 @@
     <string name="status_page_restored">Page restored</string>
     <string name="status_task_cancelled">Process cancelled</string>
     <string name="status_image_saved">Image saved to Pictures/LokaScan as %1$s</string>
+    <string name="status_converting_pdf_images_progress">Converting page %1$d of %2$d to image…</string>
+    <plurals name="status_pdf_images_saved_plural">
+        <item quantity="one">%1$d image saved to Pictures/LokaScan</item>
+        <item quantity="other">%1$d images saved to Pictures/LokaScan</item>
+    </plurals>
+    <string name="status_loading_pdf">Reading PDF…</string>
+    <string name="status_merging_pdf_progress">Merging file %1$d of %2$d…</string>
+    <string name="status_reordering_pdf_progress">Arranging page %1$d of %2$d…</string>
+    <string name="status_compressing_pdf">Compressing PDF…</string>
+    <string name="status_compressing_pdf_progress">Compressing page %1$d of %2$d…</string>
+    <string name="status_pdf_compressed">Saved: %1$s → %2$s</string>
+    <string name="status_pdf_compressed_no_reduction">PDF saved (%1$s), file is already compact.</string>
+    <string name="status_converting_pdf_word">Converting PDF to Word…</string>
+    <string name="status_converting_pdf_word_progress">Converting page %1$d of %2$d to Word…</string>
 
     <string name="cd_page_preview">Preview of page %1$s</string>
     <string name="cd_empty_illustration">Illustration of stacked paper sheets</string>
     <string name="cd_developer_avatar">Developer avatar for zerabyte88</string>
+    <string name="cd_recent_pdf_icon">PDF document</string>
+    <string name="cd_recent_docx_icon">Word document</string>
 
     <string name="error_scan_empty">No pages returned by the scanner</string>
     <string name="error_scanner_unavailable">Document scanner could not be opened on this device</string>
@@ -112,8 +199,21 @@
     <string name="error_share_text_unavailable">No app available to share text</string>
     <string name="error_open_link_unavailable">No browser available to open link</string>
     <string name="error_folder_permission_failed">Folder does not support persistent write access. Choose another folder.</string>
+    <string name="error_recent_file_missing">File not found or was moved.</string>
+    <string name="error_pdf_password_protected">Password-protected PDFs cannot be processed.</string>
+    <string name="error_pdf_unreadable">Unable to read this PDF file.</string>
+    <string name="error_pdf_empty_pages">This PDF file has no pages.</string>
+    <string name="error_no_pages_for_pdf">No pages to create PDF.</string>
+    <string name="error_read_page_image_failed">Failed to read image on page %1$d.</string>
+    <string name="error_encode_pdf_page_jpeg_failed">Failed to encode page %1$d as image.</string>
+    <string name="error_merge_no_files">No PDF files to merge.</string>
+    <string name="error_reorder_invalid_page">Page %1$d was not found in this PDF.</string>
+    <string name="error_pdf_no_text_for_word">No text was found in this PDF.</string>
+    <string name="error_open_document_unavailable">No app available to open this document.</string>
+    <string name="error_share_document_unavailable">No app available to share this document.</string>
     <string name="share_pdf_chooser_title">Share PDF</string>
     <string name="share_text_chooser_title">Share text</string>
+    <string name="share_document_chooser_title">Share document</string>
 
     <plurals name="msg_pages_added_plural">
         <item quantity="one">%1$d page added</item>
@@ -130,11 +230,13 @@
     <string name="msg_saved_pdf">Saved to %1$s as %2$s</string>
     <string name="msg_folder_inaccessible">Save folder cannot be accessed. Please re-select the folder in Settings.</string>
     <string name="msg_save_pdf_failed">Failed to save PDF: %1$s</string>
+    <string name="msg_saved_docx">Word file saved to %1$s: %2$s</string>
+    <string name="msg_save_docx_failed">Failed to save Word file: %1$s</string>
     <string name="msg_no_pages_ocr">No pages available for text extraction</string>
     <string name="msg_ocr_page_label">Page %1$d</string>
     <string name="msg_ocr_all_pages_label">All pages (%1$d)</string>
+    <string name="msg_ocr_document_label">Text — %1$s</string>
     <string name="msg_ocr_no_text_doc">No text detected in document</string>
-    <string name="msg_ocr_no_text_page">No text detected on page %1$d</string>
     <string name="msg_ocr_failed">OCR failed: %1$s</string>
     <string name="msg_generic_error">an error occurred</string>
     <string name="msg_source_pdf_unreadable">Scanned PDF file cannot be read</string>
@@ -158,6 +260,7 @@
     <string name="save_location_custom_title">Custom folder</string>
     <string name="save_location_custom_desc_empty">Choose another folder on device storage</string>
     <string name="save_location_custom_desc_selected">Selected: %1$s</string>
+    <string name="fallback_folder_label">Folder</string>
     <string name="settings_about_title">About app</string>
     <string name="settings_app_version">App version</string>
     <string name="settings_version_format">v%1$s</string>

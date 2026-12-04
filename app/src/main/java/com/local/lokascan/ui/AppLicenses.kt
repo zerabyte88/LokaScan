@@ -98,6 +98,15 @@ SOFTWARE.
             artifact = "com.google.mlkit:text-recognition",
         ),
     ),
+    LicenseEntry(
+        name = "PdfBox-Android",
+        artifacts = "com.tom-roush:pdfbox-android",
+        licenseType = "Apache License 2.0",
+        text = apache2Notice(
+            library = "PdfBox-Android",
+            copyright = "Copyright 2014-2026 Tom Roush and The Apache Software Foundation",
+        ),
+    ),
 )
 
 private fun apache2Notice(library: String, copyright: String): String = """

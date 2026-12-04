@@ -27,3 +27,14 @@
 # Suppress compile-only annotation and optional ML Kit reference warnings
 -dontwarn com.google.errorprone.annotations.**
 -dontwarn com.google.mlkit.**
+
+# Keep PdfBox-Android classes used via reflection or resource loading
+-keep class com.tom_roush.pdfbox.** { *; }
+-keep class com.tom_roush.fontbox.** { *; }
+-keep class com.tom_roush.harmony.** { *; }
+-dontwarn com.tom_roush.pdfbox.**
+-dontwarn com.tom_roush.fontbox.**
+-dontwarn com.tom_roush.harmony.**
+-dontwarn org.bouncycastle.**
+-dontwarn java.awt.**
+-dontwarn javax.imageio.**

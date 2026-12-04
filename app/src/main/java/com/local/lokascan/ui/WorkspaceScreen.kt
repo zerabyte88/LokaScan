@@ -29,23 +29,33 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
+import androidx.compose.material.icons.outlined.Article
+import androidx.compose.material.icons.outlined.Badge
+import androidx.compose.material.icons.outlined.BrandingWatermark
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Compress
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.MergeType
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
@@ -84,9 +94,11 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -99,15 +111,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.local.lokascan.MIME_DOCX
 import com.local.lokascan.PageFilter
 import com.local.lokascan.PageImageProcessor
 import com.local.lokascan.R
+import com.local.lokascan.RecentExport
 import com.local.lokascan.ScanUiState
 import com.local.lokascan.ScannedPage
 import com.local.lokascan.displayLabel
 import com.local.lokascan.ui.theme.LokaMonoTabularStyle
 import com.local.lokascan.ui.theme.LokaTheme
 import com.local.lokascan.ui.theme.withTabularFigures
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -321,66 +338,385 @@ fun ErrorNoticeBanner(
     }
 }
 
+private data class QuickToolEntry(
+    val key: String,
+    val icon: ImageVector,
+    val labelRes: Int,
+    val onClick: () -> Unit,
+)
+
 @Composable
 fun EmptyScanWorkspace(
-    onScanClick: () -> Unit,
+    recentExports: List<RecentExport>,
+    isBusy: Boolean,
+    onAddWatermarkClick: () -> Unit,
+    onIdCardScanClick: () -> Unit,
+    onPdfToImagesClick: () -> Unit,
+    onExtractTextClick: () -> Unit,
+    onMergePdfClick: () -> Unit,
+    onReorderPdfClick: () -> Unit,
+    onCompressPdfClick: () -> Unit,
+    onPdfToWordClick: () -> Unit,
+    onOpenRecentExport: (RecentExport) -> Unit,
+    onShareRecentExport: (RecentExport) -> Unit,
+    onRemoveRecentExport: (RecentExport) -> Unit,
+    onClearRecentExports: () -> Unit,
 ) {
-    val scrollState = rememberScrollState()
+    val lokaColors = LokaTheme.colors
+    val quickTools = listOf(
+        QuickToolEntry(
+            key = "watermark",
+            icon = Icons.Outlined.BrandingWatermark,
+            labelRes = R.string.quick_tool_watermark,
+            onClick = onAddWatermarkClick,
+        ),
+        QuickToolEntry(
+            key = "id_card",
+            icon = Icons.Outlined.Badge,
+            labelRes = R.string.quick_tool_id_card,
+            onClick = onIdCardScanClick,
+        ),
+        QuickToolEntry(
+            key = "pdf_to_images",
+            icon = Icons.Outlined.PhotoLibrary,
+            labelRes = R.string.quick_tool_pdf_to_images,
+            onClick = onPdfToImagesClick,
+        ),
+        QuickToolEntry(
+            key = "extract_text",
+            icon = Icons.Outlined.TextSnippet,
+            labelRes = R.string.quick_tool_extract_text,
+            onClick = onExtractTextClick,
+        ),
+        QuickToolEntry(
+            key = "merge_pdf",
+            icon = Icons.Outlined.MergeType,
+            labelRes = R.string.quick_tool_merge_pdf,
+            onClick = onMergePdfClick,
+        ),
+        QuickToolEntry(
+            key = "reorder_pdf",
+            icon = Icons.Outlined.GridView,
+            labelRes = R.string.quick_tool_reorder_pdf,
+            onClick = onReorderPdfClick,
+        ),
+        QuickToolEntry(
+            key = "compress_pdf",
+            icon = Icons.Outlined.Compress,
+            labelRes = R.string.quick_tool_compress_pdf,
+            onClick = onCompressPdfClick,
+        ),
+        QuickToolEntry(
+            key = "pdf_to_word",
+            icon = Icons.Outlined.Article,
+            labelRes = R.string.quick_tool_pdf_to_word,
+            onClick = onPdfToWordClick,
+        ),
+    )
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(scrollState)
-            .padding(horizontal = 24.dp, vertical = 32.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.fillMaxSize(),
     ) {
-        PaperStackIllustration()
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        Text(
-            text = stringResource(R.string.empty_title),
-            style = MaterialTheme.typography.headlineSmall,
-            color = MaterialTheme.colorScheme.onBackground,
-            textAlign = TextAlign.Center,
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Text(
-            text = stringResource(R.string.empty_subtitle),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.widthIn(max = 320.dp),
-        )
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        Button(
-            onClick = onScanClick,
-            shape = MaterialTheme.shapes.medium,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-            ),
-            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
-            modifier = Modifier.heightIn(min = 48.dp),
+        // Horizontal Quick Tools rail
+        LazyRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 16.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Icon(
-                imageVector = Icons.Outlined.DocumentScanner,
-                contentDescription = null,
-                modifier = Modifier.size(20.dp),
-            )
-            Spacer(modifier = Modifier.width(8.dp))
+            items(
+                items = quickTools,
+                key = { it.key },
+            ) { tool ->
+                QuickToolCard(
+                    icon = tool.icon,
+                    label = stringResource(tool.labelRes),
+                    enabled = !isBusy,
+                    onClick = tool.onClick,
+                )
+            }
+        }
+
+        if (recentExports.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 4.dp, top = 16.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = stringResource(R.string.recent_exports_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = lokaColors.muted,
+                )
+                TextButton(
+                    onClick = onClearRecentExports,
+                    enabled = !isBusy,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_clear_recent),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (isBusy) {
+                            lokaColors.muted.copy(alpha = 0.45f)
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                    )
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 4.dp,
+                    bottom = 96.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(
+                    items = recentExports,
+                    key = { it.uri },
+                ) { item ->
+                    RecentExportRow(
+                        item = item,
+                        enabled = !isBusy,
+                        onOpen = { onOpenRecentExport(item) },
+                        onShare = { onShareRecentExport(item) },
+                        onRemove = { onRemoveRecentExport(item) },
+                        modifier = Modifier.animateItem(),
+                    )
+                }
+            }
+        } else {
+            val scrollState = rememberScrollState()
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(scrollState)
+                    .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 96.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                PaperStackIllustration()
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                Text(
+                    text = stringResource(R.string.empty_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    textAlign = TextAlign.Center,
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Text(
+                    text = stringResource(R.string.empty_subtitle),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.widthIn(max = 320.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickToolCard(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val lokaColors = LokaTheme.colors
+
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, lokaColors.hairline),
+        modifier = modifier
+            .width(104.dp)
+            .heightIn(min = 92.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 92.dp)
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .background(
+                        color = lokaColors.raised,
+                        shape = RoundedCornerShape(8.dp),
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (enabled) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        lokaColors.muted.copy(alpha = 0.45f)
+                    },
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = stringResource(R.string.action_scan_document),
-                style = MaterialTheme.typography.labelLarge,
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (enabled) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    lokaColors.muted
+                },
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
             )
         }
     }
 }
+
+@Composable
+private fun RecentExportRow(
+    item: RecentExport,
+    enabled: Boolean,
+    onOpen: () -> Unit,
+    onShare: () -> Unit,
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isDocx = item.mimeType == MIME_DOCX
+    val lokaColors = LokaTheme.colors
+    val locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
+    val safePageCount = item.pageCount.coerceAtLeast(1)
+    val pageCountLabel = pluralStringResource(
+        R.plurals.recent_page_count_short_plural,
+        safePageCount,
+        safePageCount,
+    )
+    val dateLabel = remember(item.savedAtMillis, locale) {
+        formatRecentTimestamp(item.savedAtMillis, locale)
+    }
+    val metadata = "${item.locationLabel} • $pageCountLabel • $dateLabel"
+
+    Surface(
+        onClick = onOpen,
+        enabled = enabled,
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, lokaColors.hairline),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .background(
+                        color = if (isDocx) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            lokaColors.raised
+                        },
+                        shape = RoundedCornerShape(8.dp),
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = if (isDocx) Icons.Outlined.Article else Icons.Outlined.PictureAsPdf,
+                    contentDescription = stringResource(
+                        if (isDocx) R.string.cd_recent_docx_icon else R.string.cd_recent_pdf_icon,
+                    ),
+                    tint = if (isDocx) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = item.fileName,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = metadata,
+                    style = MaterialTheme.typography.bodySmall.withTabularFigures(),
+                    color = lokaColors.muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(
+                    onClick = onShare,
+                    enabled = enabled,
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Share,
+                        contentDescription = stringResource(R.string.action_share_pdf),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                IconButton(
+                    onClick = onRemove,
+                    enabled = enabled,
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = stringResource(R.string.action_remove_recent),
+                        tint = lokaColors.muted,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun formatRecentTimestamp(savedAtMillis: Long, locale: Locale): String = runCatching {
+    Instant.ofEpochMilli(savedAtMillis)
+        .atZone(ZoneId.systemDefault())
+        .format(DateTimeFormatter.ofPattern("d MMM, HH:mm", locale))
+}.getOrDefault("")
 
 @Composable
 private fun PaperStackIllustration() {
@@ -472,7 +808,6 @@ fun ScannedDocumentWorkspace(
     thumbnailCache: LruCache<String, ImageBitmap>,
     isBusy: Boolean,
     onEditPage: (Long) -> Unit,
-    onRunPageOcr: (Long) -> Unit,
     onDeletePage: (Long) -> Unit,
     onReorderPage: (Int, Int) -> Unit,
     onOpenSavedPdf: (Uri) -> Unit,
@@ -674,7 +1009,6 @@ fun ScannedDocumentWorkspace(
                 isBusy = isBusy,
                 isDragging = isDragging,
                 onEditPage = { onEditPage(page.id) },
-                onReadPageText = { onRunPageOcr(page.id) },
                 onDeletePage = { onDeletePage(page.id) },
                 modifier = Modifier
                     .then(if (isDragging) Modifier else Modifier.animateItem())
@@ -815,7 +1149,6 @@ private fun PageSheetCard(
     isBusy: Boolean,
     isDragging: Boolean,
     onEditPage: () -> Unit,
-    onReadPageText: () -> Unit,
     onDeletePage: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -966,18 +1299,6 @@ private fun PageSheetCard(
                         modifier = Modifier.size(20.dp),
                     )
                 }
-                IconButton(
-                    onClick = onReadPageText,
-                    enabled = !isBusy && !isDragging,
-                    modifier = Modifier.size(width = 44.dp, height = 48.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.TextSnippet,
-                        contentDescription = stringResource(R.string.action_read_page_text, pageNumber),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
                 Spacer(modifier = Modifier.weight(1f))
                 IconButton(
                     onClick = onDeletePage,
@@ -999,9 +1320,7 @@ private fun PageSheetCard(
 @Composable
 fun WorkspaceActionBar(
     canSavePdf: Boolean,
-    canRunOcr: Boolean,
     onSavePdf: () -> Unit,
-    onReadAllText: () -> Unit,
 ) {
     val lokaColors = LokaTheme.colors
 
@@ -1022,42 +1341,12 @@ fun WorkspaceActionBar(
                 modifier = Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.Center,
             ) {
-                Row(
+                Box(
                     modifier = Modifier
                         .widthIn(max = 600.dp)
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    OutlinedButton(
-                        onClick = onReadAllText,
-                        enabled = canRunOcr,
-                        shape = MaterialTheme.shapes.medium,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                        ),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.TextSnippet,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.action_read_text),
-                            style = MaterialTheme.typography.labelLarge,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-
                     Button(
                         onClick = onSavePdf,
                         enabled = canSavePdf,
@@ -1068,7 +1357,7 @@ fun WorkspaceActionBar(
                         ),
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                         modifier = Modifier
-                            .weight(1f)
+                            .fillMaxWidth()
                             .heightIn(min = 48.dp),
                     ) {
                         Icon(
