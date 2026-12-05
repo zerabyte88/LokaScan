@@ -46,7 +46,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
-import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Folder
@@ -1008,15 +1007,8 @@ private fun LanguagePickerDialog(
                                 },
                                 modifier = Modifier.weight(1f),
                             )
-                            if (isSelected) {
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Icon(
-                                    imageVector = Icons.Outlined.Check,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            SelectionRadioIndicator(isSelected = isSelected)
                         }
                     }
                 }
@@ -1112,15 +1104,8 @@ private fun ThemePickerDialog(
                                 },
                                 modifier = Modifier.weight(1f),
                             )
-                            if (isSelected) {
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Icon(
-                                    imageVector = Icons.Outlined.Check,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            SelectionRadioIndicator(isSelected = isSelected)
                         }
                     }
                 }
@@ -1274,22 +1259,16 @@ private fun SaveLocationOptionCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (isSelected) {
-                Spacer(modifier = Modifier.width(8.dp))
-                Icon(
-                    imageVector = Icons.Outlined.Check,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
-                )
-            } else if (trailingChevronWhenUnselected) {
-                Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(12.dp))
+            if (!isSelected && trailingChevronWhenUnselected) {
                 Icon(
                     imageVector = Icons.Outlined.ChevronRight,
                     contentDescription = null,
                     tint = lokaColors.muted,
                     modifier = Modifier.size(20.dp),
                 )
+            } else {
+                SelectionRadioIndicator(isSelected = isSelected)
             }
         }
     }

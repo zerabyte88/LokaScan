@@ -541,7 +541,7 @@ class ScanViewModelTest {
 
     @Test
     fun prependRecentExport_ordersNewestFirstDeduplicatesByUriAndCapsAtMax() {
-        val initial = (1..10).map { i ->
+        val initial = (1..MAX_RECENT_EXPORTS).map { i ->
             RecentExport(
                 uri = "content://docs/$i",
                 fileName = "Doc_$i.pdf",
@@ -564,12 +564,12 @@ class ScanViewModelTest {
         assertEquals(updatedExisting, deduped.first())
         assertEquals(1, deduped.count { it.uri == "content://docs/5" })
         assertEquals("content://docs/1", deduped[1].uri)
-        assertEquals("content://docs/10", deduped.last().uri)
+        assertEquals("content://docs/$MAX_RECENT_EXPORTS", deduped.last().uri)
 
-        // Prepending a brand-new URI drops the oldest entry beyond MAX_RECENT_EXPORTS (10)
+        // Prepending a brand-new URI drops the oldest entry beyond MAX_RECENT_EXPORTS
         val newest = RecentExport(
-            uri = "content://docs/11",
-            fileName = "Doc_11.pdf",
+            uri = "content://docs/${MAX_RECENT_EXPORTS + 1}",
+            fileName = "Doc_${MAX_RECENT_EXPORTS + 1}.pdf",
             locationLabel = DEFAULT_SAVE_LOCATION_LABEL,
             pageCount = 2,
             savedAtMillis = 60_000L,
@@ -577,7 +577,7 @@ class ScanViewModelTest {
         val capped = prependRecentExport(deduped, newest)
         assertEquals(MAX_RECENT_EXPORTS, capped.size)
         assertEquals(newest, capped.first())
-        assertFalse(capped.any { it.uri == "content://docs/10" })
+        assertFalse(capped.any { it.uri == "content://docs/$MAX_RECENT_EXPORTS" })
 
         // Blank URI is ignored and maxItems <= 0 yields empty list
         val blankEntry = newest.copy(uri = "   ")
@@ -1016,5 +1016,170 @@ class ScanViewModelTest {
             ),
         )
         assertEquals(mixed, decodeRecentExports(encodeRecentExports(mixed)))
+    }
+
+    @Test
+    fun homeFeatures_encodeDecodeAddRemoveAndMove() {
+        assertEquals(10, HomeFeature.entries.size)
+        assertEquals(MAX_HOME_FEATURES, DEFAULT_HOME_FEATURES.size)
+        assertEquals(8, DEFAULT_HOME_FEATURES.size)
+        assertFalse(HomeFeature.PROTECT_PDF in DEFAULT_HOME_FEATURES)
+        assertFalse(HomeFeature.SIGN_PDF in DEFAULT_HOME_FEATURES)
+        assertEquals(HomeFeature.PROTECT_PDF, HomeFeature.fromKey("protect_pdf"))
+        assertEquals(HomeFeature.SIGN_PDF, HomeFeature.fromKey(" SIGN_PDF "))
+
+        assertEquals(DEFAULT_HOME_FEATURES, decodeHomeFeatures(null))
+        assertEquals(DEFAULT_HOME_FEATURES, decodeHomeFeatures("   "))
+        assertEquals(DEFAULT_HOME_FEATURES, decodeHomeFeatures("unknown_key"))
+        assertTrue(decodeHomeFeatures(encodeHomeFeatures(emptyList())).isEmpty())
+
+        val subset = listOf(
+            HomeFeature.COMPRESS_PDF,
+            HomeFeature.PROTECT_PDF,
+            HomeFeature.SIGN_PDF,
+        )
+        assertEquals(subset, decodeHomeFeatures(encodeHomeFeatures(subset)))
+        assertEquals(
+            listOf(HomeFeature.WATERMARK, HomeFeature.PROTECT_PDF, HomeFeature.SIGN_PDF),
+            decodeHomeFeatures("watermark,bad_key,protect_pdf,sign_pdf,protect_pdf"),
+        )
+
+        val added = addHomeFeature(subset, HomeFeature.PDF_TO_WORD)
+        assertEquals(subset + HomeFeature.PDF_TO_WORD, added)
+        assertSame(added, addHomeFeature(added, HomeFeature.PROTECT_PDF))
+        assertSame(added, addHomeFeature(added, HomeFeature.ID_CARD, maxItems = added.size))
+
+        val movedUp = moveHomeFeature(added, HomeFeature.SIGN_PDF, -1)
+        assertEquals(
+            listOf(
+                HomeFeature.COMPRESS_PDF,
+                HomeFeature.SIGN_PDF,
+                HomeFeature.PROTECT_PDF,
+                HomeFeature.PDF_TO_WORD,
+            ),
+            movedUp,
+        )
+        assertSame(movedUp, moveHomeFeature(movedUp, HomeFeature.COMPRESS_PDF, -1))
+        assertSame(movedUp, moveHomeFeature(movedUp, HomeFeature.PDF_TO_WORD, 1))
+
+        val removed = removeHomeFeature(movedUp, HomeFeature.PROTECT_PDF)
+        assertEquals(
+            listOf(HomeFeature.COMPRESS_PDF, HomeFeature.SIGN_PDF, HomeFeature.PDF_TO_WORD),
+            removed,
+        )
+    }
+
+    @Test
+    fun defaultProtectedAndSignedPdfNames_sanitizeStripPdfSuffixTruncateAndFallback() {
+        val ts = "20261205_093000"
+
+        assertEquals("Kontrak 2026_protected", defaultProtectedPdfName("Kontrak 2026.pdf", ts))
+        assertEquals("Nota_protected", defaultProtectedPdfName("Nota.PDF.pdf", ts))
+        assertEquals("Surat_Resmi_protected", defaultProtectedPdfName("Surat/Resmi:*.pdf", ts))
+        assertEquals("LokaScan_${ts}_protected", defaultProtectedPdfName("", ts))
+        assertEquals("LokaScan_${ts}_protected", defaultProtectedPdfName("///:::.pdf", ts))
+        val longProtected = defaultProtectedPdfName("p".repeat(150), ts)
+        assertTrue(longProtected.endsWith("_protected"))
+        assertEquals(100, longProtected.length)
+
+        assertEquals("Perjanjian 2026_signed", defaultSignedPdfName("Perjanjian 2026.pdf", ts))
+        assertEquals("Draft_signed", defaultSignedPdfName("Draft.PDF.pdf", ts))
+        assertEquals("A_B_C_signed", defaultSignedPdfName("""A\B:C?.pdf""", ts))
+        assertEquals("LokaScan_${ts}_signed", defaultSignedPdfName("   ", ts))
+        assertEquals("LokaScan_${ts}_signed", defaultSignedPdfName("....pdf", ts))
+        val longSigned = defaultSignedPdfName("s".repeat(150), ts)
+        assertTrue(longSigned.endsWith("_signed"))
+        assertEquals(100, longSigned.length)
+    }
+
+    @Test
+    fun calculateSignaturePdfRect_invertsYAxisClampsBoundsAndGuardsInvalidInputs() {
+        val pageW = 595f
+        val pageH = 842f
+
+        // Centered signature on portrait A4
+        val center = calculateSignaturePdfRect(
+            pageWidthPt = pageW,
+            pageHeightPt = pageH,
+            sigAspectRatio = 2.5f,
+            centerXFraction = 0.5f,
+            centerYFraction = 0.5f,
+            widthFraction = 0.28f,
+        )
+        assertEquals(4, center.size)
+        val expectedW = pageW * 0.28f
+        val expectedH = expectedW / 2.5f
+        assertEquals(expectedW, center[2], 0.01f)
+        assertEquals(expectedH, center[3], 0.01f)
+        assertEquals(pageW * 0.5f - expectedW / 2f, center[0], 0.01f)
+        assertEquals(pageH * 0.5f - expectedH / 2f, center[1], 0.01f)
+
+        // Top-down UI centerYFraction inverts to bottom-up PDF Y
+        val nearTop = calculateSignaturePdfRect(pageW, pageH, 2.5f, 0.5f, 0.15f, 0.25f)
+        val nearBottom = calculateSignaturePdfRect(pageW, pageH, 2.5f, 0.5f, 0.85f, 0.25f)
+        assertTrue(nearTop[1] > nearBottom[1])
+        assertEquals(pageH * 0.85f - nearTop[3] / 2f, nearTop[1], 0.01f)
+        assertEquals(pageH * 0.15f - nearBottom[3] / 2f, nearBottom[1], 0.01f)
+
+        // Extreme coordinates clamp strictly inside [0..pageW] x [0..pageH]
+        val topLeft = calculateSignaturePdfRect(pageW, pageH, 2.5f, -0.5f, -0.5f, 0.28f)
+        assertEquals(0f, topLeft[0], 0.001f)
+        assertEquals(pageH - topLeft[3], topLeft[1], 0.01f)
+
+        val bottomRight = calculateSignaturePdfRect(pageW, pageH, 2.5f, 1.5f, 1.5f, 0.28f)
+        assertEquals(pageW - bottomRight[2], bottomRight[0], 0.01f)
+        assertEquals(0f, bottomRight[1], 0.001f)
+
+        // Tall signature whose height would exceed page height scales down preserving aspect ratio
+        val tall = calculateSignaturePdfRect(
+            pageWidthPt = 500f,
+            pageHeightPt = 200f,
+            sigAspectRatio = 0.5f,
+            centerXFraction = 0.5f,
+            centerYFraction = 0.5f,
+            widthFraction = 0.5f,
+        )
+        assertEquals(100f, tall[2], 0.01f)
+        assertEquals(200f, tall[3], 0.01f)
+        assertEquals(200f, tall[0], 0.01f)
+        assertEquals(0f, tall[1], 0.01f)
+
+        // Width fraction clamps to [0.05f, 1.0f]
+        val tinyWidth = calculateSignaturePdfRect(pageW, pageH, 2.5f, 0.5f, 0.5f, 0.001f)
+        assertEquals(pageW * 0.05f, tinyWidth[2], 0.01f)
+        val hugeWidth = calculateSignaturePdfRect(pageW, pageH, 2.5f, 0.5f, 0.5f, 4.0f)
+        assertEquals(pageW, hugeWidth[2], 0.01f)
+
+        // Invalid page dimensions return zero rect safely
+        assertArrayEquals(floatArrayOf(0f, 0f, 0f, 0f), calculateSignaturePdfRect(0f, pageH, 2.5f, 0.5f, 0.5f, 0.28f), 0f)
+        assertArrayEquals(floatArrayOf(0f, 0f, 0f, 0f), calculateSignaturePdfRect(pageW, -10f, 2.5f, 0.5f, 0.5f, 0.28f), 0f)
+        assertArrayEquals(floatArrayOf(0f, 0f, 0f, 0f), calculateSignaturePdfRect(Float.NaN, pageH, 2.5f, 0.5f, 0.5f, 0.28f), 0f)
+        assertArrayEquals(floatArrayOf(0f, 0f, 0f, 0f), calculateSignaturePdfRect(pageW, Float.POSITIVE_INFINITY, 2.5f, 0.5f, 0.5f, 0.28f), 0f)
+
+        // Invalid aspect ratio & non-finite fractions fall back cleanly to valid finite rect
+        val fallbackAspect = calculateSignaturePdfRect(pageW, pageH, 0f, Float.NaN, Float.POSITIVE_INFINITY, Float.NaN)
+        assertTrue(fallbackAspect.all { it.isFinite() })
+        assertEquals(pageW * 0.28f, fallbackAspect[2], 0.01f)
+        assertEquals((pageW * 0.28f) / 2.5f, fallbackAspect[3], 0.01f)
+        assertTrue(fallbackAspect[0] >= 0f && fallbackAspect[0] + fallbackAspect[2] <= pageW + 0.01f)
+        assertTrue(fallbackAspect[1] >= 0f && fallbackAspect[1] + fallbackAspect[3] <= pageH + 0.01f)
+    }
+
+    @Test
+    fun busyTaskKind_protectAndSignCancelCleanly() {
+        val cancellingProtect = applyCancelActiveTaskState(
+            state = ScanUiState(busyTaskKind = BusyTaskKind.PROTECTING_PDF),
+            cancelledMessage = "Cancelled",
+            nextMessageId = 11L,
+        )
+        assertEquals(BusyTaskKind.NONE, cancellingProtect.busyTaskKind)
+
+        val cancellingSign = applyCancelActiveTaskState(
+            state = ScanUiState(busyTaskKind = BusyTaskKind.SIGNING_PDF, isSavingPdf = true),
+            cancelledMessage = "Cancelled",
+            nextMessageId = 12L,
+        )
+        assertEquals(BusyTaskKind.NONE, cancellingSign.busyTaskKind)
+        assertFalse(cancellingSign.isSavingPdf)
     }
 }

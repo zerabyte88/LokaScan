@@ -2,18 +2,32 @@
 <resources>
     <string name="app_name">LokaScan</string>
 
-    <string name="empty_title">Scan Documents</string>
+    <string name="empty_title">No recent files</string>
     <string name="empty_subtitle">Tap the + button below to scan a new document.</string>
 
-    <string name="quick_tool_watermark">Add Watermark</string>
-    <string name="quick_tool_id_card">ID Card Mode</string>
-    <string name="quick_tool_pdf_to_images">PDF to Images</string>
+    <string name="home_features_title">Features</string>
+    <string name="action_view_all_features">View all features</string>
+    <string name="action_customize_features">Customize</string>
+    <string name="action_reset_features">Reset</string>
+    <string name="features_customize_title">Customize Home</string>
+    <string name="features_pinned_section">On home (%1$d/%2$d)</string>
+    <string name="features_available_section">More features</string>
+    <string name="features_pinned_empty">No features pinned on Home. Add any from the list below.</string>
+    <string name="features_all_hint">Tap Customize above to pick and reorder which features appear on Home.</string>
+    <string name="action_add_home_feature">Add %1$s to home</string>
+    <string name="action_remove_home_feature">Remove %1$s from home</string>
+    <string name="quick_tool_watermark">Watermark</string>
+    <string name="quick_tool_id_card">ID Card</string>
+    <string name="quick_tool_pdf_to_images">PDF to JPG</string>
     <string name="quick_tool_extract_text">Extract Text</string>
     <string name="quick_tool_merge_pdf">Merge PDF</string>
-    <string name="quick_tool_reorder_pdf">Reorder PDF</string>
-    <string name="quick_tool_compress_pdf">Compress PDF</string>
+    <string name="quick_tool_reorder_pdf">Reorder</string>
+    <string name="quick_tool_compress_pdf">Compress</string>
     <string name="quick_tool_pdf_to_word">PDF to Word</string>
-    <string name="recent_exports_title">Recent files</string>
+    <string name="quick_tool_protect_pdf">Protect PDF</string>
+    <string name="quick_tool_sign_pdf">Sign PDF</string>
+    <string name="recent_exports_title">Recents</string>
+    <string name="action_view_all_recents">View all recents</string>
     <string name="action_clear_recent">Clear</string>
     <string name="action_remove_recent">Remove from list</string>
     <plurals name="recent_page_count_short_plural">
@@ -52,6 +66,9 @@
     <string name="action_share_text">Share text</string>
     <string name="action_export_jpeg">Save image</string>
     <string name="action_zoom_preview">Zoom preview</string>
+    <string name="action_show_password">Show password</string>
+    <string name="action_hide_password">Hide password</string>
+    <string name="action_protect">Protect</string>
 
     <plurals name="page_count_plural">
         <item quantity="one">%1$s page</item>
@@ -151,6 +168,34 @@
     <string name="pdf_to_word_dialog_helper">Saved to %1$s as a local Word document</string>
     <string name="pdf_to_word_dialog_note">Extracts PDF text (including scanned pages via OCR) for editing in Word. Complex layouts may be simplified.</string>
 
+    <string name="protect_dialog_title">Protect PDF with Password</string>
+    <string name="protect_dialog_password_label">Password</string>
+    <string name="protect_dialog_confirm_password_label">Confirm password</string>
+    <string name="protect_dialog_password_hint">The protected PDF will require this password to open.</string>
+    <string name="protect_dialog_password_mismatch">Passwords do not match.</string>
+    <string name="protect_dialog_password_empty">Enter a password first.</string>
+
+    <string name="sign_screen_title">Sign PDF</string>
+    <string name="sign_screen_hint">Drag signature to position it on the page</string>
+    <string name="sign_page_indicator">Page %1$d of %2$d</string>
+    <string name="sign_prev_page">Previous page</string>
+    <string name="sign_next_page">Next page</string>
+    <string name="sign_size_label">Signature size</string>
+    <string name="sign_action_redraw">Redraw</string>
+    <string name="sign_action_save_pdf">Save PDF</string>
+    <string name="sign_dialog_title">Save signed PDF</string>
+    <string name="signature_pad_title">Draw Signature</string>
+    <string name="signature_pad_hint">Draw your signature in the box below</string>
+    <string name="signature_pad_clear">Clear</string>
+    <string name="signature_pad_save">Save signature</string>
+    <string name="signature_pad_empty_error">Please draw your signature first.</string>
+
+    <string name="incoming_pdf_dialog_title">Choose action for PDF</string>
+    <string name="incoming_images_dialog_title">Choose action for images</string>
+    <string name="incoming_action_create_pdf_title">Create PDF</string>
+    <string name="incoming_action_create_pdf_desc">Arrange pages, apply filters, and save as PDF</string>
+    <string name="incoming_action_extract_text_desc">Read text directly from shared images</string>
+
     <string name="ocr_sheet_title">Extracted text</string>
     <plurals name="ocr_char_count_plural">
         <item quantity="one">%1$s character</item>
@@ -184,12 +229,17 @@
     <string name="status_pdf_compressed_no_reduction">PDF saved (%1$s), file is already compact.</string>
     <string name="status_converting_pdf_word">Converting PDF to Word…</string>
     <string name="status_converting_pdf_word_progress">Converting page %1$d of %2$d to Word…</string>
+    <string name="status_protecting_pdf">Protecting PDF…</string>
+    <string name="status_pdf_protected">Protected PDF saved to %1$s as %2$s</string>
+    <string name="status_signing_pdf">Signing PDF…</string>
+    <string name="status_pdf_signed">Signed PDF saved to %1$s as %2$s</string>
 
     <string name="cd_page_preview">Preview of page %1$s</string>
     <string name="cd_empty_illustration">Illustration of stacked paper sheets</string>
     <string name="cd_developer_avatar">Developer avatar for zerabyte88</string>
     <string name="cd_recent_pdf_icon">PDF document</string>
     <string name="cd_recent_docx_icon">Word document</string>
+    <string name="cd_signature_overlay">Signature</string>
 
     <string name="error_scan_empty">No pages returned by the scanner</string>
     <string name="error_scanner_unavailable">Document scanner could not be opened on this device</string>
@@ -211,6 +261,7 @@
     <string name="error_pdf_no_text_for_word">No text was found in this PDF.</string>
     <string name="error_open_document_unavailable">No app available to open this document.</string>
     <string name="error_share_document_unavailable">No app available to share this document.</string>
+    <string name="error_incoming_file_unreadable">Unable to read the shared file.</string>
     <string name="share_pdf_chooser_title">Share PDF</string>
     <string name="share_text_chooser_title">Share text</string>
     <string name="share_document_chooser_title">Share document</string>

@@ -5,7 +5,7 @@
 
   **Offline Android document scanner and PDF toolkit for scanning, editing, and converting files without internet access.**
 
-  [![Version](https://img.shields.io/badge/Version-v1.4.0-2F5D50.svg?style=flat-square)](https://github.com/zerabyte88/LokaScan/releases)
+  [![Version](https://img.shields.io/badge/Version-v1.5.0-2F5D50.svg?style=flat-square)](https://github.com/zerabyte88/LokaScan/releases)
   [![Platform](https://img.shields.io/badge/Platform-Android%2010%2B-10b981.svg?style=flat-square&logo=android&logoColor=white)](https://github.com/zerabyte88/LokaScan/releases)
   [![Architecture](https://img.shields.io/badge/Arch-arm64--v8a-8b5cf6.svg?style=flat-square&logo=arm&logoColor=white)](https://github.com/zerabyte88/LokaScan/releases)
   [![Engine](https://img.shields.io/badge/Engine-Kotlin%20%7C%20Jetpack%20Compose-6366f1.svg?style=flat-square)](https://github.com/zerabyte88/LokaScan/releases)
@@ -18,7 +18,7 @@
 
 ## Overview
 
-LokaScan is a simple Android app for scanning paper documents and working with PDFs completely offline. Scan multiple pages, adjust filters, add watermarks, combine ID cards on one A4 page, merge or rearrange existing PDFs, reduce file size, copy text from documents, or convert PDFs to Word and images.
+LokaScan is a simple Android app for scanning paper documents and working with PDFs completely offline. Scan multiple pages, adjust filters, add watermarks, combine ID cards on one A4 page, merge or rearrange existing PDFs, lock PDFs with a password, add your signature, reduce file size, copy text from documents, or convert PDFs to Word and images.
 
 Everything runs on your phone, with no internet connection, no account, and no cloud uploads.
 
@@ -28,9 +28,10 @@ Everything runs on your phone, with no internet connection, no account, and no c
 
 ### Home & Recent Files
 
-- **Quick Tools**: Access **Add Watermark**, **ID Card Mode**, **PDF to Images**, **Extract Text**, **Merge PDF**, **Reorder PDF**, **Compress PDF**, and **PDF to Word** right from the top of the home screen.
-- **Recent Files**: Quickly reopen, share, or remove your recently saved PDF and Word files without opening a file manager.
-- **Quick Scan (`+` Button)**: Tap the `+` button at the bottom of the screen to start scanning right away.
+- **Customizable Quick Tools**: Open your favorite tools right from the top of the home screen, tap **Features** to see all 10 tools, or tap **Customize** to pick and reorder up to 8 shortcuts on your home screen.
+- **Recent Files**: Reopen, share, or remove your recently saved PDF and Word files from the home screen, or tap **Recents** to browse your full history without opening a file manager.
+- **Share to LokaScan**: Share PDFs or photos directly to LokaScan from other apps (such as WhatsApp, Files, or Gallery) to create a PDF, extract text, merge, sign, or edit right away.
+- **Quick Scan**: Tap the `+` button at the bottom of the screen to start scanning right away.
 
 ### Scan, Edit & Save PDF
 
@@ -50,6 +51,8 @@ Everything runs on your phone, with no internet connection, no account, and no c
 - **Compress PDF**: Make large PDF files smaller with **Light**, **Medium (Recommended)**, or **Extreme** compression and see the size before and after saving.
 - **PDF to Images**: Save every page of a PDF as a JPEG image in `Pictures/LokaScan`.
 - **PDF to Word (`.docx`)**: Turn a PDF (including scanned pages) into an editable Word document saved directly on your phone.
+- **Protect PDF**: Lock any PDF with a password (AES-128 encryption) so only people with the password can open it.
+- **Quick Signature**: Draw and save your handwritten signature once on your phone, then drag and resize it onto any PDF page to save a signed copy.
 
 ### Extract Text
 
@@ -84,7 +87,7 @@ Everything runs on your phone, with no internet connection, no account, and no c
 | **Document Scanner** | `play-services-mlkit-document-scanner:16.0.0-beta1` | Edge detection, corner adjustment, and gallery import |
 | **On-Device OCR** | `com.google.mlkit:text-recognition:16.0.1` | Offline Latin text recognition |
 | **Image & PDF Rendering** | Android `BitmapFactory`, `Matrix`, `ColorMatrix`, `PdfDocument`, `PdfRenderer` | Filtering, rotation, ID Card layout, watermarks, and PDF-to-JPEG rendering |
-| **Lossless PDF Tools** | `com.tom-roush:pdfbox-android:2.0.27.0` (Apache 2.0) | Offline lossless PDF merge, page reorder/rotate, image recompression, and digital text extraction |
+| **Lossless PDF Tools** | `com.tom-roush:pdfbox-android:2.0.27.0` (Apache 2.0) | Offline lossless PDF merge, page reorder/rotate, image recompression, AES-128 password protection, signature stamping, and digital text extraction |
 | **Word (`.docx`) Writer** | Built-in JVM `java.util.zip.ZipOutputStream` | Lightweight OOXML `.docx` generation with zero extra dependencies |
 | **File Saving** | Android `MediaStore.Files` & Storage Access Framework | Saves to `Documents/LokaScan` or a user-chosen folder |
 | **Build System** | Gradle `9.9.3`, AGP `9.5.3`, R8 | 64-bit (`arm64-v8a`) APK builds |
@@ -144,7 +147,7 @@ Workflow [`.github/workflows/android-build.yml`](.github/workflows/android-build
 
 #### Signed Release APK (Pre-release)
 
-On `push` (`main`, `master`, `v*`) and `workflow_dispatch`, CI builds a signed release APK (`LokaScan-v1.4.0-arm64-v8a.apk` and `.sha256`), uploads it as `lokascan-release-apk`, and publishes it to **GitHub Releases** as a **pre-release** (not marked as Latest) when all 4 repository secrets are configured:
+On `push` (`main`, `master`, `v*`) and `workflow_dispatch`, CI builds a signed release APK (`LokaScan-v1.5.0-arm64-v8a.apk` and `.sha256`), uploads it as `lokascan-release-apk`, and publishes it to **GitHub Releases** as a **pre-release** (not marked as Latest) when all 4 repository secrets are configured:
 
 <div align="center">
 

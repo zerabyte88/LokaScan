@@ -2,18 +2,32 @@
 <resources>
     <string name="app_name">LokaScan</string>
 
-    <string name="empty_title">Pindai Dokumen</string>
+    <string name="empty_title">Belum ada dokumen</string>
     <string name="empty_subtitle">Ketuk tombol + di bawah untuk memindai dokumen baru.</string>
 
-    <string name="quick_tool_watermark">Watermark PDF</string>
-    <string name="quick_tool_id_card">Mode ID Card</string>
-    <string name="quick_tool_pdf_to_images">PDF ke Gambar</string>
+    <string name="home_features_title">Fitur</string>
+    <string name="action_view_all_features">Lihat semua fitur</string>
+    <string name="action_customize_features">Atur</string>
+    <string name="action_reset_features">Reset</string>
+    <string name="features_customize_title">Atur Beranda</string>
+    <string name="features_pinned_section">Di beranda (%1$d/%2$d)</string>
+    <string name="features_available_section">Fitur lainnya</string>
+    <string name="features_pinned_empty">Belum ada fitur di beranda. Tambahkan dari daftar di bawah.</string>
+    <string name="features_all_hint">Ketuk Atur di kanan atas untuk memilih dan mengurutkan fitur yang tampil di beranda.</string>
+    <string name="action_add_home_feature">Tambahkan %1$s ke beranda</string>
+    <string name="action_remove_home_feature">Hapus %1$s dari beranda</string>
+    <string name="quick_tool_watermark">Watermark</string>
+    <string name="quick_tool_id_card">ID Card</string>
+    <string name="quick_tool_pdf_to_images">Ke Gambar</string>
     <string name="quick_tool_extract_text">Ekstrak Teks</string>
     <string name="quick_tool_merge_pdf">Gabung PDF</string>
     <string name="quick_tool_reorder_pdf">Atur PDF</string>
-    <string name="quick_tool_compress_pdf">Kompres PDF</string>
-    <string name="quick_tool_pdf_to_word">PDF ke Word</string>
-    <string name="recent_exports_title">Dokumen terakhir</string>
+    <string name="quick_tool_compress_pdf">Kompres</string>
+    <string name="quick_tool_pdf_to_word">Ke Word</string>
+    <string name="quick_tool_protect_pdf">Kunci PDF</string>
+    <string name="quick_tool_sign_pdf">Tanda Tangan</string>
+    <string name="recent_exports_title">Terbaru</string>
+    <string name="action_view_all_recents">Lihat semua riwayat</string>
     <string name="action_clear_recent">Bersihkan</string>
     <string name="action_remove_recent">Hapus dari daftar</string>
     <plurals name="recent_page_count_short_plural">
@@ -52,6 +66,9 @@
     <string name="action_share_text">Bagikan teks</string>
     <string name="action_export_jpeg">Simpan gambar</string>
     <string name="action_zoom_preview">Perbesar pratinjau</string>
+    <string name="action_show_password">Tampilkan kata sandi</string>
+    <string name="action_hide_password">Sembunyikan kata sandi</string>
+    <string name="action_protect">Kunci PDF</string>
 
     <plurals name="page_count_plural">
         <item quantity="one">%1$s halaman</item>
@@ -151,6 +168,34 @@
     <string name="pdf_to_word_dialog_helper">Berkas disimpan ke %1$s sebagai dokumen Word lokal</string>
     <string name="pdf_to_word_dialog_note">Mengekstrak teks PDF (termasuk halaman hasil scan via OCR) agar siap diedit di Word. Tata letak kompleks dapat disesuaikan.</string>
 
+    <string name="protect_dialog_title">Kunci PDF dengan Kata Sandi</string>
+    <string name="protect_dialog_password_label">Kata sandi</string>
+    <string name="protect_dialog_confirm_password_label">Konfirmasi kata sandi</string>
+    <string name="protect_dialog_password_hint">PDF yang dikunci memerlukan kata sandi ini untuk dibuka.</string>
+    <string name="protect_dialog_password_mismatch">Kata sandi tidak cocok.</string>
+    <string name="protect_dialog_password_empty">Masukkan kata sandi terlebih dahulu.</string>
+
+    <string name="sign_screen_title">Tanda Tangani PDF</string>
+    <string name="sign_screen_hint">Geser tanda tangan ke posisi yang diinginkan</string>
+    <string name="sign_page_indicator">Halaman %1$d dari %2$d</string>
+    <string name="sign_prev_page">Halaman sebelumnya</string>
+    <string name="sign_next_page">Halaman berikutnya</string>
+    <string name="sign_size_label">Ukuran tanda tangan</string>
+    <string name="sign_action_redraw">Ubah tanda tangan</string>
+    <string name="sign_action_save_pdf">Simpan PDF</string>
+    <string name="sign_dialog_title">Simpan PDF bertanda tangan</string>
+    <string name="signature_pad_title">Buat Tanda Tangan</string>
+    <string name="signature_pad_hint">Gambar tanda tangan Anda di area di bawah</string>
+    <string name="signature_pad_clear">Hapus</string>
+    <string name="signature_pad_save">Simpan tanda tangan</string>
+    <string name="signature_pad_empty_error">Gambar tanda tangan terlebih dahulu.</string>
+
+    <string name="incoming_pdf_dialog_title">Pilih aksi untuk PDF</string>
+    <string name="incoming_images_dialog_title">Pilih aksi untuk gambar</string>
+    <string name="incoming_action_create_pdf_title">Buat PDF</string>
+    <string name="incoming_action_create_pdf_desc">Atur halaman, filter, dan simpan sebagai PDF</string>
+    <string name="incoming_action_extract_text_desc">Baca teks langsung dari gambar yang dibagikan</string>
+
     <string name="ocr_sheet_title">Teks hasil baca</string>
     <plurals name="ocr_char_count_plural">
         <item quantity="one">%1$s karakter</item>
@@ -184,12 +229,17 @@
     <string name="status_pdf_compressed_no_reduction">PDF tersimpan (%1$s), ukuran sudah optimal.</string>
     <string name="status_converting_pdf_word">Mengubah PDF ke Word…</string>
     <string name="status_converting_pdf_word_progress">Mengubah halaman %1$d dari %2$d ke Word…</string>
+    <string name="status_protecting_pdf">Mengunci PDF…</string>
+    <string name="status_pdf_protected">PDF terkunci tersimpan di %1$s sebagai %2$s</string>
+    <string name="status_signing_pdf">Menambahkan tanda tangan…</string>
+    <string name="status_pdf_signed">PDF bertanda tangan tersimpan di %1$s sebagai %2$s</string>
 
     <string name="cd_page_preview">Pratinjau halaman %1$s</string>
     <string name="cd_empty_illustration">Ilustrasi tumpukan kertas dokumen</string>
     <string name="cd_developer_avatar">Avatar pengembang zerabyte88</string>
     <string name="cd_recent_pdf_icon">Dokumen PDF</string>
     <string name="cd_recent_docx_icon">Dokumen Word</string>
+    <string name="cd_signature_overlay">Tanda tangan</string>
 
     <string name="error_scan_empty">Tidak ada halaman yang diterima dari pemindai</string>
     <string name="error_scanner_unavailable">Pemindai dokumen tidak dapat dibuka di perangkat ini</string>
@@ -211,6 +261,7 @@
     <string name="error_pdf_no_text_for_word">Tidak ada teks yang ditemukan di PDF ini.</string>
     <string name="error_open_document_unavailable">Tidak ada aplikasi untuk membuka dokumen ini.</string>
     <string name="error_share_document_unavailable">Tidak ada aplikasi untuk membagikan dokumen ini.</string>
+    <string name="error_incoming_file_unreadable">File yang dibagikan tidak dapat dibaca.</string>
     <string name="share_pdf_chooser_title">Bagikan PDF</string>
     <string name="share_text_chooser_title">Bagikan teks</string>
     <string name="share_document_chooser_title">Bagikan dokumen</string>

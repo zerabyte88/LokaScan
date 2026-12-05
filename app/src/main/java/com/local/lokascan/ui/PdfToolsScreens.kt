@@ -7,20 +7,24 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -38,6 +42,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ChevronLeft
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
@@ -53,8 +59,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -81,6 +90,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -89,15 +99,19 @@ import com.local.lokascan.MergePdfItem
 import com.local.lokascan.PdfToolsEngine
 import com.local.lokascan.R
 import com.local.lokascan.ReorderPdfSession
+import com.local.lokascan.SignPdfSession
+import com.local.lokascan.SignatureStorage
 import com.local.lokascan.formatFileSizeBytes
 import com.local.lokascan.ui.theme.LokaMonoTabularStyle
 import com.local.lokascan.ui.theme.LokaTheme
 import com.local.lokascan.ui.theme.withTabularFigures
 import java.util.Locale
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 private const val PDF_THUMBNAIL_MAX_DIMENSION_PX = 480
+private const val SIGN_PREVIEW_MAX_DIMENSION_PX = 1080
 
 @Composable
 fun MergePdfScreen(
@@ -881,6 +895,7 @@ private suspend fun loadPdfThumbnailBitmap(
     sourceUri: Uri,
     originalPageIndex: Int,
     extraRotationDegrees: Int,
+    maxDimensionPx: Int = PDF_THUMBNAIL_MAX_DIMENSION_PX,
 ): ImageBitmap? = withContext(Dispatchers.IO) {
     runCatching {
         PdfToolsEngine.renderPdfPageThumbnail(
@@ -888,7 +903,371 @@ private suspend fun loadPdfThumbnailBitmap(
             pdfUri = sourceUri,
             pageIndex = originalPageIndex,
             extraRotationDegrees = extraRotationDegrees,
-            maxDimensionPx = PDF_THUMBNAIL_MAX_DIMENSION_PX,
+            maxDimensionPx = maxDimensionPx,
         )?.asImageBitmap()
     }.getOrNull()
+}
+
+@Composable
+fun SignPdfScreen(
+    session: SignPdfSession,
+    thumbnailCache: LruCache<String, ImageBitmap>,
+    isBusy: Boolean,
+    onChangePage: (Int) -> Unit,
+    onUpdatePlacement: (Float, Float) -> Unit,
+    onUpdateWidth: (Float) -> Unit,
+    onRedrawSignature: () -> Unit,
+    onSavePdf: () -> Unit,
+    onBack: () -> Unit,
+    bannerContent: @Composable () -> Unit = {},
+    snackbarHost: @Composable () -> Unit = {},
+) {
+    val context = LocalContext.current
+    val lokaColors = LokaTheme.colors
+    val density = LocalDensity.current
+
+    var signatureBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(session.signatureRevision) {
+        signatureBitmap = withContext(Dispatchers.IO) {
+            runCatching {
+                SignatureStorage.loadSignatureBitmap(context)?.asImageBitmap()
+            }.getOrNull()
+        }
+    }
+
+    val pageCacheKey = "sign:${session.sourceUri}:${session.currentPageIndex}"
+    val immediateCachedPage = thumbnailCache.get(pageCacheKey)
+    var loadedPageEntry by remember(session.sourceUri) {
+        mutableStateOf<Pair<String, ImageBitmap>?>(null)
+    }
+
+    LaunchedEffect(pageCacheKey, thumbnailCache) {
+        if (thumbnailCache.get(pageCacheKey) != null) return@LaunchedEffect
+        val rendered = loadPdfThumbnailBitmap(
+            context = context,
+            sourceUri = session.sourceUri,
+            originalPageIndex = session.currentPageIndex,
+            extraRotationDegrees = 0,
+            maxDimensionPx = SIGN_PREVIEW_MAX_DIMENSION_PX,
+        )
+        if (rendered != null) {
+            thumbnailCache.put(pageCacheKey, rendered)
+            loadedPageEntry = pageCacheKey to rendered
+        }
+    }
+
+    val displayedPageBitmap = immediateCachedPage
+        ?: loadedPageEntry?.takeIf { it.first == pageCacheKey }?.second
+
+    val pageAspectRatio = remember(displayedPageBitmap) {
+        val bmp = displayedPageBitmap
+        if (bmp != null && bmp.width > 0 && bmp.height > 0) {
+            bmp.width.toFloat() / bmp.height.toFloat()
+        } else {
+            A4_ASPECT_RATIO
+        }
+    }
+
+    val latestIsBusy by rememberUpdatedState(isBusy)
+    val latestOnUpdatePlacement by rememberUpdatedState(onUpdatePlacement)
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground,
+        contentWindowInsets = WindowInsets.systemBars,
+        topBar = {
+            PdfToolTopBar(
+                title = stringResource(R.string.sign_screen_title),
+                isBusy = isBusy,
+                onBack = onBack,
+                trailingAction = {
+                    TextButton(
+                        onClick = onRedrawSignature,
+                        enabled = !isBusy,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.sign_action_redraw),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (isBusy) {
+                                lokaColors.muted.copy(alpha = 0.45f)
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                        )
+                    }
+                },
+            )
+        },
+        bottomBar = {
+            PdfToolBottomActionBar(
+                icon = Icons.Outlined.Download,
+                label = stringResource(R.string.sign_action_save_pdf),
+                enabled = signatureBitmap != null && !isBusy,
+                onClick = onSavePdf,
+            )
+        },
+        snackbarHost = snackbarHost,
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 600.dp)
+                    .fillMaxSize(),
+            ) {
+                bannerContent()
+
+                Text(
+                    text = stringResource(R.string.sign_screen_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = lokaColors.muted,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val containerAspect = if (maxHeight.value > 0f) {
+                        maxWidth.value / maxHeight.value
+                    } else {
+                        pageAspectRatio
+                    }
+                    val pageBoxModifier = if (containerAspect > pageAspectRatio) {
+                        Modifier
+                            .fillMaxHeight()
+                            .aspectRatio(pageAspectRatio)
+                    } else {
+                        Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(pageAspectRatio)
+                    }
+
+                    BoxWithConstraints(
+                        modifier = pageBoxModifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(lokaColors.raised)
+                            .border(
+                                width = 1.dp,
+                                color = lokaColors.hairline,
+                                shape = RoundedCornerShape(8.dp),
+                            ),
+                    ) {
+                        val pageWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+                        val pageHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+                        val pageNumberFormatted = String.format(
+                            Locale.US,
+                            "%02d",
+                            session.currentPageIndex + 1,
+                        )
+
+                        if (displayedPageBitmap != null) {
+                            Image(
+                                bitmap = displayedPageBitmap,
+                                contentDescription = stringResource(
+                                    R.string.cd_page_preview,
+                                    pageNumberFormatted,
+                                ),
+                                contentScale = ContentScale.FillBounds,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Description,
+                                    contentDescription = stringResource(
+                                        R.string.cd_page_preview,
+                                        pageNumberFormatted,
+                                    ),
+                                    tint = lokaColors.muted,
+                                    modifier = Modifier.size(32.dp),
+                                )
+                            }
+                        }
+
+                        val activeSig = signatureBitmap
+                        if (activeSig != null && activeSig.width > 0 && activeSig.height > 0) {
+                            val sigAspect = activeSig.width.toFloat() / activeSig.height.toFloat()
+                            val rawSigWidthPx = (pageWidthPx * session.widthFraction)
+                                .coerceIn(1f, pageWidthPx)
+                            val rawSigHeightPx = rawSigWidthPx / sigAspect
+                            val scaleToFit = if (rawSigHeightPx > pageHeightPx) {
+                                pageHeightPx / rawSigHeightPx
+                            } else {
+                                1f
+                            }
+                            val sigWidthPx = (rawSigWidthPx * scaleToFit).coerceAtLeast(1f)
+                            val sigHeightPx = (rawSigHeightPx * scaleToFit).coerceAtLeast(1f)
+
+                            val halfWFrac = (sigWidthPx / 2f) / pageWidthPx
+                            val halfHFrac = (sigHeightPx / 2f) / pageHeightPx
+                            val minCx = halfWFrac.coerceAtMost(0.5f)
+                            val maxCx = (1f - halfWFrac).coerceAtLeast(0.5f)
+                            val minCy = halfHFrac.coerceAtMost(0.5f)
+                            val maxCy = (1f - halfHFrac).coerceAtLeast(0.5f)
+
+                            val clampedCx = session.centerXFraction.coerceIn(minCx, maxCx)
+                            val clampedCy = session.centerYFraction.coerceIn(minCy, maxCy)
+                            val leftPx = (clampedCx * pageWidthPx - sigWidthPx / 2f).roundToInt()
+                            val topPx = (clampedCy * pageHeightPx - sigHeightPx / 2f).roundToInt()
+
+                            val latestCx by rememberUpdatedState(clampedCx)
+                            val latestCy by rememberUpdatedState(clampedCy)
+                            val latestMinCx by rememberUpdatedState(minCx)
+                            val latestMaxCx by rememberUpdatedState(maxCx)
+                            val latestMinCy by rememberUpdatedState(minCy)
+                            val latestMaxCy by rememberUpdatedState(maxCy)
+
+                            val sigWidthDp = with(density) { sigWidthPx.toDp() }
+                            val sigHeightDp = with(density) { sigHeightPx.toDp() }
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .pointerInput(pageWidthPx, pageHeightPx) {
+                                        var dragCx = 0f
+                                        var dragCy = 0f
+                                        detectDragGestures(
+                                            onDragStart = {
+                                                dragCx = latestCx
+                                                dragCy = latestCy
+                                            },
+                                            onDrag = { change, dragAmount ->
+                                                if (latestIsBusy) return@detectDragGestures
+                                                change.consume()
+                                                dragCx = (dragCx + dragAmount.x / pageWidthPx)
+                                                    .coerceIn(latestMinCx, latestMaxCx)
+                                                dragCy = (dragCy + dragAmount.y / pageHeightPx)
+                                                    .coerceIn(latestMinCy, latestMaxCy)
+                                                latestOnUpdatePlacement(dragCx, dragCy)
+                                            },
+                                        )
+                                    },
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .offset { IntOffset(leftPx, topPx) }
+                                        .size(width = sigWidthDp, height = sigHeightDp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.07f))
+                                        .border(
+                                            width = 1.dp,
+                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+                                            shape = RoundedCornerShape(4.dp),
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Image(
+                                        bitmap = activeSig,
+                                        contentDescription = stringResource(R.string.cd_signature_overlay),
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (session.pageCount > 1) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                IconButton(
+                                    onClick = { onChangePage(session.currentPageIndex - 1) },
+                                    enabled = !isBusy && session.currentPageIndex > 0,
+                                    modifier = Modifier.size(48.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.ChevronLeft,
+                                        contentDescription = stringResource(R.string.sign_prev_page),
+                                        tint = if (!isBusy && session.currentPageIndex > 0) {
+                                            MaterialTheme.colorScheme.onSurface
+                                        } else {
+                                            lokaColors.muted.copy(alpha = 0.35f)
+                                        },
+                                    )
+                                }
+                                Text(
+                                    text = stringResource(
+                                        R.string.sign_page_indicator,
+                                        session.currentPageIndex + 1,
+                                        session.pageCount,
+                                    ),
+                                    style = MaterialTheme.typography.titleSmall.withTabularFigures(),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                IconButton(
+                                    onClick = { onChangePage(session.currentPageIndex + 1) },
+                                    enabled = !isBusy && session.currentPageIndex < session.pageCount - 1,
+                                    modifier = Modifier.size(48.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.ChevronRight,
+                                        contentDescription = stringResource(R.string.sign_next_page),
+                                        tint = if (!isBusy && session.currentPageIndex < session.pageCount - 1) {
+                                            MaterialTheme.colorScheme.onSurface
+                                        } else {
+                                            lokaColors.muted.copy(alpha = 0.35f)
+                                        },
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.sign_size_label),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = lokaColors.muted,
+                            )
+                            Slider(
+                                value = session.widthFraction,
+                                onValueChange = onUpdateWidth,
+                                valueRange = 0.14f..0.48f,
+                                enabled = !isBusy && signatureBitmap != null,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = MaterialTheme.colorScheme.primary,
+                                    activeTrackColor = MaterialTheme.colorScheme.primary,
+                                    inactiveTrackColor = lokaColors.hairline,
+                                ),
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

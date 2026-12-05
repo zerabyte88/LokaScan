@@ -30,6 +30,8 @@
 
 # Keep PdfBox-Android classes used via reflection or resource loading
 -keep class com.tom_roush.pdfbox.** { *; }
+-keep class com.tom_roush.pdfbox.pdmodel.encryption.** { *; }
+-keep class org.bouncycastle.jce.provider.** { *; }
 -keep class com.tom_roush.fontbox.** { *; }
 -keep class com.tom_roush.harmony.** { *; }
 -dontwarn com.tom_roush.pdfbox.**

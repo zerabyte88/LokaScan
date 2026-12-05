@@ -8,6 +8,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,21 +29,27 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
+import androidx.compose.material.icons.outlined.ArrowDownward
+import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Article
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.BrandingWatermark
@@ -51,12 +59,15 @@ import androidx.compose.material.icons.outlined.Compress
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MergeType
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.TextSnippet
@@ -69,6 +80,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarData
 import androidx.compose.material3.Surface
@@ -104,13 +116,19 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.local.lokascan.DEFAULT_HOME_FEATURES
+import com.local.lokascan.HomeFeature
+import com.local.lokascan.MAX_HOME_FEATURES
 import com.local.lokascan.MIME_DOCX
 import com.local.lokascan.PageFilter
 import com.local.lokascan.PageImageProcessor
@@ -131,6 +149,7 @@ import kotlinx.coroutines.withContext
 
 internal const val A4_ASPECT_RATIO = 0.707f
 private const val THUMBNAIL_MAX_DIMENSION_PX = 640
+private const val HOME_RECENTS_PREVIEW_LIMIT = 5
 
 @Composable
 fun LokaTopBar(
@@ -338,119 +357,138 @@ fun ErrorNoticeBanner(
     }
 }
 
-private data class QuickToolEntry(
-    val key: String,
-    val icon: ImageVector,
-    val labelRes: Int,
-    val onClick: () -> Unit,
-)
+internal fun HomeFeature.icon(): ImageVector = when (this) {
+    HomeFeature.WATERMARK -> Icons.Outlined.BrandingWatermark
+    HomeFeature.ID_CARD -> Icons.Outlined.Badge
+    HomeFeature.PDF_TO_IMAGES -> Icons.Outlined.PhotoLibrary
+    HomeFeature.EXTRACT_TEXT -> Icons.Outlined.TextSnippet
+    HomeFeature.MERGE_PDF -> Icons.Outlined.MergeType
+    HomeFeature.REORDER_PDF -> Icons.Outlined.GridView
+    HomeFeature.COMPRESS_PDF -> Icons.Outlined.Compress
+    HomeFeature.PDF_TO_WORD -> Icons.Outlined.Article
+    HomeFeature.PROTECT_PDF -> Icons.Outlined.Lock
+    HomeFeature.SIGN_PDF -> Icons.Outlined.Draw
+}
+
+internal fun HomeFeature.labelRes(): Int = when (this) {
+    HomeFeature.WATERMARK -> R.string.quick_tool_watermark
+    HomeFeature.ID_CARD -> R.string.quick_tool_id_card
+    HomeFeature.PDF_TO_IMAGES -> R.string.quick_tool_pdf_to_images
+    HomeFeature.EXTRACT_TEXT -> R.string.quick_tool_extract_text
+    HomeFeature.MERGE_PDF -> R.string.quick_tool_merge_pdf
+    HomeFeature.REORDER_PDF -> R.string.quick_tool_reorder_pdf
+    HomeFeature.COMPRESS_PDF -> R.string.quick_tool_compress_pdf
+    HomeFeature.PDF_TO_WORD -> R.string.quick_tool_pdf_to_word
+    HomeFeature.PROTECT_PDF -> R.string.quick_tool_protect_pdf
+    HomeFeature.SIGN_PDF -> R.string.quick_tool_sign_pdf
+}
 
 @Composable
 fun EmptyScanWorkspace(
+    homeFeatures: List<HomeFeature>,
     recentExports: List<RecentExport>,
     isBusy: Boolean,
-    onAddWatermarkClick: () -> Unit,
-    onIdCardScanClick: () -> Unit,
-    onPdfToImagesClick: () -> Unit,
-    onExtractTextClick: () -> Unit,
-    onMergePdfClick: () -> Unit,
-    onReorderPdfClick: () -> Unit,
-    onCompressPdfClick: () -> Unit,
-    onPdfToWordClick: () -> Unit,
+    onFeatureClick: (HomeFeature) -> Unit,
+    onOpenAllFeatures: () -> Unit,
+    onOpenAllRecents: () -> Unit,
     onOpenRecentExport: (RecentExport) -> Unit,
     onShareRecentExport: (RecentExport) -> Unit,
     onRemoveRecentExport: (RecentExport) -> Unit,
     onClearRecentExports: () -> Unit,
 ) {
     val lokaColors = LokaTheme.colors
-    val quickTools = listOf(
-        QuickToolEntry(
-            key = "watermark",
-            icon = Icons.Outlined.BrandingWatermark,
-            labelRes = R.string.quick_tool_watermark,
-            onClick = onAddWatermarkClick,
-        ),
-        QuickToolEntry(
-            key = "id_card",
-            icon = Icons.Outlined.Badge,
-            labelRes = R.string.quick_tool_id_card,
-            onClick = onIdCardScanClick,
-        ),
-        QuickToolEntry(
-            key = "pdf_to_images",
-            icon = Icons.Outlined.PhotoLibrary,
-            labelRes = R.string.quick_tool_pdf_to_images,
-            onClick = onPdfToImagesClick,
-        ),
-        QuickToolEntry(
-            key = "extract_text",
-            icon = Icons.Outlined.TextSnippet,
-            labelRes = R.string.quick_tool_extract_text,
-            onClick = onExtractTextClick,
-        ),
-        QuickToolEntry(
-            key = "merge_pdf",
-            icon = Icons.Outlined.MergeType,
-            labelRes = R.string.quick_tool_merge_pdf,
-            onClick = onMergePdfClick,
-        ),
-        QuickToolEntry(
-            key = "reorder_pdf",
-            icon = Icons.Outlined.GridView,
-            labelRes = R.string.quick_tool_reorder_pdf,
-            onClick = onReorderPdfClick,
-        ),
-        QuickToolEntry(
-            key = "compress_pdf",
-            icon = Icons.Outlined.Compress,
-            labelRes = R.string.quick_tool_compress_pdf,
-            onClick = onCompressPdfClick,
-        ),
-        QuickToolEntry(
-            key = "pdf_to_word",
-            icon = Icons.Outlined.Article,
-            labelRes = R.string.quick_tool_pdf_to_word,
-            onClick = onPdfToWordClick,
-        ),
-    )
+    val homeRecents = remember(recentExports) {
+        recentExports.take(HOME_RECENTS_PREVIEW_LIMIT)
+    }
 
     Column(
         modifier = Modifier.fillMaxSize(),
     ) {
-        // Horizontal Quick Tools rail
-        LazyRow(
+        // Features header with ">" chevron to open All Features & customization
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 16.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(start = 14.dp, end = 16.dp, top = 6.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            items(
-                items = quickTools,
-                key = { it.key },
-            ) { tool ->
-                QuickToolCard(
-                    icon = tool.icon,
-                    label = stringResource(tool.labelRes),
-                    enabled = !isBusy,
-                    onClick = tool.onClick,
+            Row(
+                modifier = Modifier
+                    .clip(MaterialTheme.shapes.small)
+                    .clickable(
+                        enabled = !isBusy,
+                        role = Role.Button,
+                        onClick = onOpenAllFeatures,
+                    )
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.home_features_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = lokaColors.muted,
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                    contentDescription = stringResource(R.string.action_view_all_features),
+                    tint = lokaColors.muted,
+                    modifier = Modifier.size(18.dp),
                 )
             }
         }
 
-        if (recentExports.isNotEmpty()) {
-            Row(
+        // Unified 4-column Features panel card (Option 3)
+        if (homeFeatures.isNotEmpty()) {
+            FeaturesGridPanel(
+                features = homeFeatures,
+                enabled = !isBusy,
+                onFeatureClick = onFeatureClick,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 4.dp, top = 16.dp, bottom = 4.dp),
+                    .padding(horizontal = 16.dp),
+            )
+        }
+
+        // Recents header with ">" chevron to open full history
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = 14.dp,
+                    end = 4.dp,
+                    top = if (homeFeatures.isNotEmpty()) 12.dp else 4.dp,
+                    bottom = 2.dp,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(MaterialTheme.shapes.small)
+                    .clickable(
+                        enabled = !isBusy,
+                        role = Role.Button,
+                        onClick = onOpenAllRecents,
+                    )
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
                     text = stringResource(R.string.recent_exports_title),
                     style = MaterialTheme.typography.titleSmall,
                     color = lokaColors.muted,
                 )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                    contentDescription = stringResource(R.string.action_view_all_recents),
+                    tint = lokaColors.muted,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            if (recentExports.isNotEmpty()) {
                 TextButton(
                     onClick = onClearRecentExports,
                     enabled = !isBusy,
@@ -467,7 +505,9 @@ fun EmptyScanWorkspace(
                     )
                 }
             }
+        }
 
+        if (homeRecents.isNotEmpty()) {
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
@@ -475,13 +515,13 @@ fun EmptyScanWorkspace(
                 contentPadding = PaddingValues(
                     start = 16.dp,
                     end = 16.dp,
-                    top = 4.dp,
+                    top = 2.dp,
                     bottom = 96.dp,
                 ),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 items(
-                    items = recentExports,
+                    items = homeRecents,
                     key = { it.uri },
                 ) { item ->
                     RecentExportRow(
@@ -501,29 +541,29 @@ fun EmptyScanWorkspace(
                     .weight(1f)
                     .fillMaxWidth()
                     .verticalScroll(scrollState)
-                    .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 96.dp),
+                    .padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 PaperStackIllustration()
 
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
                 Text(
                     text = stringResource(R.string.empty_title),
-                    style = MaterialTheme.typography.headlineSmall,
+                    style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onBackground,
                     textAlign = TextAlign.Center,
                 )
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
                 Text(
                     text = stringResource(R.string.empty_subtitle),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.widthIn(max = 320.dp),
+                    modifier = Modifier.widthIn(max = 280.dp),
                 )
             }
         }
@@ -531,7 +571,421 @@ fun EmptyScanWorkspace(
 }
 
 @Composable
-private fun QuickToolCard(
+private fun FeaturesGridPanel(
+    features: List<HomeFeature>,
+    enabled: Boolean,
+    onFeatureClick: (HomeFeature) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val lokaColors = LokaTheme.colors
+
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, lokaColors.hairline),
+        modifier = modifier,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            features.chunked(4).forEach { rowTools ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    rowTools.forEach { feature ->
+                        QuickToolGridItem(
+                            icon = feature.icon(),
+                            label = stringResource(feature.labelRes()),
+                            enabled = enabled,
+                            onClick = { onFeatureClick(feature) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    repeat(4 - rowTools.size) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AllFeaturesScreen(
+    pinnedFeatures: List<HomeFeature>,
+    isBusy: Boolean,
+    isEditing: Boolean,
+    onToggleEditing: (Boolean) -> Unit,
+    onFeatureClick: (HomeFeature) -> Unit,
+    onMoveFeature: (HomeFeature, Int) -> Unit,
+    onAddFeature: (HomeFeature) -> Unit,
+    onRemoveFeature: (HomeFeature) -> Unit,
+    onResetFeatures: () -> Unit,
+    onBack: () -> Unit,
+    bannerContent: @Composable () -> Unit,
+    snackbarHost: @Composable () -> Unit,
+) {
+    val lokaColors = LokaTheme.colors
+    val availableFeatures = remember(pinnedFeatures) {
+        HomeFeature.entries.filterNot { it in pinnedFeatures }
+    }
+    val canAddMore = pinnedFeatures.size < MAX_HOME_FEATURES
+    val showReset = pinnedFeatures != DEFAULT_HOME_FEATURES
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground,
+        contentWindowInsets = WindowInsets.systemBars,
+        topBar = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.background)
+                    .statusBarsPadding(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .widthIn(max = 600.dp)
+                        .fillMaxWidth()
+                        .padding(start = 4.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)
+                        .heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    IconButton(
+                        onClick = {
+                            if (isEditing) onToggleEditing(false) else onBack()
+                        },
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = stringResource(R.string.action_back),
+                            tint = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                    Text(
+                        text = stringResource(
+                            if (isEditing) R.string.features_customize_title else R.string.home_features_title,
+                        ),
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        onClick = { onToggleEditing(!isEditing) },
+                        enabled = !isBusy,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text(
+                            text = stringResource(
+                                if (isEditing) R.string.action_done else R.string.action_customize_features,
+                            ),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (isBusy) {
+                                lokaColors.muted.copy(alpha = 0.45f)
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                        )
+                    }
+                }
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = lokaColors.hairline,
+                )
+            }
+        },
+        snackbarHost = snackbarHost,
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 600.dp)
+                    .fillMaxSize(),
+            ) {
+                bannerContent()
+
+                if (!isEditing) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        FeaturesGridPanel(
+                            features = HomeFeature.entries,
+                            enabled = !isBusy,
+                            onFeatureClick = onFeatureClick,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Text(
+                            text = stringResource(R.string.features_all_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = lokaColors.muted,
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = 12.dp,
+                            bottom = 24.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        item(key = "pinned_header") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.features_pinned_section,
+                                        pinnedFeatures.size,
+                                        MAX_HOME_FEATURES,
+                                    ),
+                                    style = MaterialTheme.typography.titleSmall.withTabularFigures(),
+                                    color = lokaColors.muted,
+                                    modifier = Modifier.padding(vertical = 8.dp),
+                                )
+                                if (showReset) {
+                                    TextButton(
+                                        onClick = onResetFeatures,
+                                        enabled = !isBusy,
+                                        modifier = Modifier.heightIn(min = 48.dp),
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.action_reset_features),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (pinnedFeatures.isEmpty()) {
+                            item(key = "pinned_empty") {
+                                Surface(
+                                    shape = MaterialTheme.shapes.medium,
+                                    color = lokaColors.raised,
+                                    border = BorderStroke(1.dp, lokaColors.hairline),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.features_pinned_empty),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = lokaColors.muted,
+                                        modifier = Modifier.padding(14.dp),
+                                    )
+                                }
+                            }
+                        } else {
+                            itemsIndexed(
+                                items = pinnedFeatures,
+                                key = { _, feature -> "pinned_${feature.key}" },
+                            ) { index, feature ->
+                                val featureLabel = stringResource(feature.labelRes())
+                                Surface(
+                                    shape = MaterialTheme.shapes.medium,
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, lokaColors.hairline),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .animateItem(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .background(
+                                                    color = lokaColors.raised,
+                                                    shape = RoundedCornerShape(10.dp),
+                                                ),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = feature.icon(),
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                        Text(
+                                            text = featureLabel,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        IconButton(
+                                            onClick = { onMoveFeature(feature, -1) },
+                                            enabled = !isBusy && index > 0,
+                                            modifier = Modifier.size(width = 40.dp, height = 48.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.ArrowUpward,
+                                                contentDescription = stringResource(R.string.action_move_up),
+                                                tint = if (index > 0) {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                } else {
+                                                    lokaColors.muted.copy(alpha = 0.35f)
+                                                },
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { onMoveFeature(feature, 1) },
+                                            enabled = !isBusy && index < pinnedFeatures.lastIndex,
+                                            modifier = Modifier.size(width = 40.dp, height = 48.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.ArrowDownward,
+                                                contentDescription = stringResource(R.string.action_move_down),
+                                                tint = if (index < pinnedFeatures.lastIndex) {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                } else {
+                                                    lokaColors.muted.copy(alpha = 0.35f)
+                                                },
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { onRemoveFeature(feature) },
+                                            enabled = !isBusy,
+                                            modifier = Modifier.size(width = 40.dp, height = 48.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.RemoveCircleOutline,
+                                                contentDescription = stringResource(
+                                                    R.string.action_remove_home_feature,
+                                                    featureLabel,
+                                                ),
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(19.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (availableFeatures.isNotEmpty()) {
+                            item(key = "available_header") {
+                                Text(
+                                    text = stringResource(R.string.features_available_section),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = lokaColors.muted,
+                                    modifier = Modifier.padding(top = 10.dp, bottom = 2.dp),
+                                )
+                            }
+
+                            items(
+                                items = availableFeatures,
+                                key = { feature -> "avail_${feature.key}" },
+                            ) { feature ->
+                                val featureLabel = stringResource(feature.labelRes())
+                                Surface(
+                                    shape = MaterialTheme.shapes.medium,
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, lokaColors.hairline),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .animateItem(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .background(
+                                                    color = lokaColors.raised,
+                                                    shape = RoundedCornerShape(10.dp),
+                                                ),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = feature.icon(),
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                        Text(
+                                            text = featureLabel,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        IconButton(
+                                            onClick = { onAddFeature(feature) },
+                                            enabled = !isBusy && canAddMore,
+                                            modifier = Modifier.size(48.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.AddCircleOutline,
+                                                contentDescription = stringResource(
+                                                    R.string.action_add_home_feature,
+                                                    featureLabel,
+                                                ),
+                                                tint = if (canAddMore) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    lokaColors.muted.copy(alpha = 0.35f)
+                                                },
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickToolGridItem(
     icon: ImageVector,
     label: String,
     enabled: Boolean,
@@ -540,57 +994,211 @@ private fun QuickToolCard(
 ) {
     val lokaColors = LokaTheme.colors
 
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, lokaColors.hairline),
+    Column(
         modifier = modifier
-            .width(104.dp)
-            .heightIn(min = 92.dp),
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = 2.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Top,
     ) {
-        Column(
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 92.dp)
-                .padding(horizontal = 8.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally,
+                .size(34.dp)
+                .background(
+                    color = lokaColors.raised,
+                    shape = RoundedCornerShape(10.dp),
+                ),
+            contentAlignment = Alignment.Center,
         ) {
-            Box(
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (enabled) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    lokaColors.muted.copy(alpha = 0.45f)
+                },
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Spacer(modifier = Modifier.height(5.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 11.sp,
+                lineHeight = 13.sp,
+                fontWeight = FontWeight.Medium,
+            ),
+            color = if (enabled) {
+                MaterialTheme.colorScheme.onSurface
+            } else {
+                lokaColors.muted
+            },
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+@Composable
+fun RecentsHistoryScreen(
+    recentExports: List<RecentExport>,
+    isBusy: Boolean,
+    onOpenRecentExport: (RecentExport) -> Unit,
+    onShareRecentExport: (RecentExport) -> Unit,
+    onRemoveRecentExport: (RecentExport) -> Unit,
+    onClearRecentExports: () -> Unit,
+    onBack: () -> Unit,
+    bannerContent: @Composable () -> Unit,
+    snackbarHost: @Composable () -> Unit,
+) {
+    val lokaColors = LokaTheme.colors
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground,
+        contentWindowInsets = WindowInsets.systemBars,
+        topBar = {
+            Column(
                 modifier = Modifier
-                    .size(34.dp)
-                    .background(
-                        color = lokaColors.raised,
-                        shape = RoundedCornerShape(8.dp),
-                    ),
-                contentAlignment = Alignment.Center,
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.background)
+                    .statusBarsPadding(),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = if (enabled) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        lokaColors.muted.copy(alpha = 0.45f)
-                    },
-                    modifier = Modifier.size(18.dp),
+                Row(
+                    modifier = Modifier
+                        .widthIn(max = 600.dp)
+                        .fillMaxWidth()
+                        .padding(start = 4.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)
+                        .heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = stringResource(R.string.action_back),
+                            tint = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                    Text(
+                        text = stringResource(R.string.recent_exports_title),
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (recentExports.isNotEmpty()) {
+                        TextButton(
+                            onClick = onClearRecentExports,
+                            enabled = !isBusy,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.action_clear_recent),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (isBusy) {
+                                    lokaColors.muted.copy(alpha = 0.45f)
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                },
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = lokaColors.hairline,
                 )
             }
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (enabled) {
-                    MaterialTheme.colorScheme.onSurface
+        },
+        snackbarHost = snackbarHost,
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 600.dp)
+                    .fillMaxSize(),
+            ) {
+                bannerContent()
+
+                if (recentExports.isNotEmpty()) {
+                    LazyColumn(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = 12.dp,
+                            bottom = 24.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        items(
+                            items = recentExports,
+                            key = { it.uri },
+                        ) { item ->
+                            RecentExportRow(
+                                item = item,
+                                enabled = !isBusy,
+                                onOpen = { onOpenRecentExport(item) },
+                                onShare = { onShareRecentExport(item) },
+                                onRemove = { onRemoveRecentExport(item) },
+                                modifier = Modifier.animateItem(),
+                            )
+                        }
+                    }
                 } else {
-                    lokaColors.muted
-                },
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-            )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 32.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        PaperStackIllustration()
+
+                        Spacer(modifier = Modifier.height(16.dp))
+
+                        Text(
+                            text = stringResource(R.string.empty_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            textAlign = TextAlign.Center,
+                        )
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        Text(
+                            text = stringResource(R.string.empty_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.widthIn(max = 280.dp),
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -629,13 +1237,13 @@ private fun RecentExportRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                .padding(start = 10.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(34.dp)
                     .background(
                         color = if (isDocx) {
                             MaterialTheme.colorScheme.primaryContainer
@@ -656,13 +1264,13 @@ private fun RecentExportRow(
                     } else {
                         MaterialTheme.colorScheme.primary
                     },
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(18.dp),
                 )
             }
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
             ) {
                 Text(
                     text = item.fileName,
@@ -673,7 +1281,7 @@ private fun RecentExportRow(
                 )
                 Text(
                     text = metadata,
-                    style = MaterialTheme.typography.bodySmall.withTabularFigures(),
+                    style = MaterialTheme.typography.labelSmall.withTabularFigures(),
                     color = lokaColors.muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -686,25 +1294,25 @@ private fun RecentExportRow(
                 IconButton(
                     onClick = onShare,
                     enabled = enabled,
-                    modifier = Modifier.size(48.dp),
+                    modifier = Modifier.size(width = 44.dp, height = 48.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Share,
                         contentDescription = stringResource(R.string.action_share_pdf),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(18.dp),
                     )
                 }
                 IconButton(
                     onClick = onRemove,
                     enabled = enabled,
-                    modifier = Modifier.size(48.dp),
+                    modifier = Modifier.size(width = 44.dp, height = 48.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Close,
                         contentDescription = stringResource(R.string.action_remove_recent),
                         tint = lokaColors.muted,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             }

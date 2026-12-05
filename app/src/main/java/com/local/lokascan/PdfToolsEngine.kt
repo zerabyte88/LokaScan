@@ -13,12 +13,17 @@ import com.tom_roush.pdfbox.cos.COSBase
 import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.PDResources
+import com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission
 import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
+import com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy
 import com.tom_roush.pdfbox.pdmodel.graphics.form.PDFormXObject
 import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
+import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
 import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
 import com.tom_roush.pdfbox.text.PDFTextStripper
+import com.tom_roush.pdfbox.util.Matrix as PdfMatrix
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -26,6 +31,7 @@ import java.io.OutputStream
 import java.util.Collections
 import java.util.IdentityHashMap
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
@@ -91,6 +97,51 @@ fun defaultEditedPdfName(originalName: String, timestamp: String): String =
 fun defaultCompressedPdfName(originalName: String, timestamp: String): String =
     buildSuffixedPdfName(originalName, timestamp, "_compressed")
 
+fun defaultProtectedPdfName(originalName: String, timestamp: String): String =
+    buildSuffixedPdfName(originalName, timestamp, "_protected")
+
+fun defaultSignedPdfName(originalName: String, timestamp: String): String =
+    buildSuffixedPdfName(originalName, timestamp, "_signed")
+
+fun calculateSignaturePdfRect(
+    pageWidthPt: Float,
+    pageHeightPt: Float,
+    sigAspectRatio: Float,
+    centerXFraction: Float,
+    centerYFraction: Float,
+    widthFraction: Float,
+): FloatArray {
+    if (
+        !pageWidthPt.isFinite() ||
+        !pageHeightPt.isFinite() ||
+        pageWidthPt <= 0f ||
+        pageHeightPt <= 0f
+    ) {
+        return floatArrayOf(0f, 0f, 0f, 0f)
+    }
+
+    val safeAspect = if (sigAspectRatio.isFinite() && sigAspectRatio > 0f) sigAspectRatio else 2.5f
+    val clampedWidthFraction = (if (widthFraction.isFinite()) widthFraction else 0.28f)
+        .coerceIn(0.05f, 1.0f)
+    var widthPt = pageWidthPt * clampedWidthFraction
+    var heightPt = widthPt / safeAspect
+    if (heightPt > pageHeightPt) {
+        heightPt = pageHeightPt
+        widthPt = (heightPt * safeAspect).coerceAtMost(pageWidthPt)
+    }
+
+    val safeCenterX = (if (centerXFraction.isFinite()) centerXFraction else 0.5f).coerceIn(0f, 1f)
+    val safeCenterYTop = (if (centerYFraction.isFinite()) centerYFraction else 0.5f).coerceIn(0f, 1f)
+    val centerXPt = safeCenterX * pageWidthPt
+    val centerYPt = (1f - safeCenterYTop) * pageHeightPt
+
+    val maxX = (pageWidthPt - widthPt).coerceAtLeast(0f)
+    val maxY = (pageHeightPt - heightPt).coerceAtLeast(0f)
+    val xPt = (centerXPt - widthPt / 2f).coerceIn(0f, maxX)
+    val yPt = (centerYPt - heightPt / 2f).coerceIn(0f, maxY)
+    return floatArrayOf(xPt, yPt, widthPt, heightPt)
+}
+
 fun buildInitialPdfPageOperations(pageCount: Int): List<PdfPageOperation> =
     (0 until pageCount.coerceAtLeast(0)).map { PdfPageOperation(it) }
 
@@ -113,8 +164,58 @@ private fun buildSuffixedPdfName(
 }
 
 object PdfToolsEngine {
+    private const val SHARED_IMPORTS_DIR_NAME = "shared_imports"
+    private const val MAX_STAGED_IMPORTS = 20
+    private val stagedImportCounter = AtomicInteger(0)
+
     @Volatile
     private var initialized: Boolean = false
+
+    fun stageIncomingUriToCache(
+        context: Context,
+        uri: Uri,
+        extensionHint: String,
+    ): Uri? {
+        val cleanExtension = extensionHint
+            .trim()
+            .trimStart('.')
+            .filter { it.isLetterOrDigit() }
+            .lowercase(Locale.US)
+            .ifEmpty { "bin" }
+        val importDir = File(context.cacheDir, SHARED_IMPORTS_DIR_NAME)
+        if (!importDir.exists() && !importDir.mkdirs()) return null
+
+        val seq = stagedImportCounter.incrementAndGet()
+        val targetFile = File(importDir, "import_${System.currentTimeMillis()}_$seq.$cleanExtension")
+        return try {
+            val input = openPdfInputStream(context, uri) ?: return null
+            val bytesCopied = input.use { src ->
+                targetFile.outputStream().use { dst ->
+                    val copied = src.copyTo(dst)
+                    dst.flush()
+                    copied
+                }
+            }
+            if (bytesCopied <= 0L) {
+                runCatching { targetFile.delete() }
+                return null
+            }
+            pruneStagedImports(importDir)
+            Uri.fromFile(targetFile)
+        } catch (_: Throwable) {
+            runCatching { targetFile.delete() }
+            null
+        }
+    }
+
+    private fun pruneStagedImports(importDir: File) {
+        val files = importDir.listFiles()?.filter { it.isFile }.orEmpty()
+        if (files.size <= MAX_STAGED_IMPORTS) return
+        files
+            .sortedByDescending { it.lastModified() }
+            .drop(MAX_STAGED_IMPORTS)
+            .forEach { oldFile -> runCatching { oldFile.delete() } }
+    }
 
     fun ensureInitialized(context: Context) {
         if (initialized) return
@@ -424,6 +525,147 @@ object PdfToolsEngine {
         results
     }
 
+    fun protectPdfToStream(
+        context: Context,
+        sourceUri: Uri,
+        password: String,
+        outputStream: OutputStream,
+        language: AppLanguage = AppLanguage.ID,
+        isCancelled: () -> Boolean = { false },
+    ): Int {
+        if (isCancelled()) {
+            throw CancellationException("PDF protection cancelled")
+        }
+        if (password.isEmpty()) {
+            throw IOException(localizedError(context, R.string.protect_dialog_password_empty, language = language))
+        }
+        ensureInitialized(context)
+
+        val doc = loadDocumentWithByteCount(context, sourceUri, language).first
+        try {
+            val totalPages = doc.numberOfPages
+            if (totalPages <= 0) {
+                throw IOException(localizedError(context, R.string.error_pdf_empty_pages, language = language))
+            }
+            if (isCancelled()) {
+                throw CancellationException("PDF protection cancelled")
+            }
+
+            val accessPermission = AccessPermission()
+            val policy = StandardProtectionPolicy(password, password, accessPermission).apply {
+                encryptionKeyLength = 128
+                isPreferAES = true
+            }
+            doc.protect(policy)
+
+            if (isCancelled()) {
+                throw CancellationException("PDF protection cancelled")
+            }
+
+            doc.save(outputStream)
+            outputStream.flush()
+            return totalPages
+        } finally {
+            runCatching { doc.close() }
+        }
+    }
+
+    fun signPdfToStream(
+        context: Context,
+        sourceUri: Uri,
+        signatureBitmap: Bitmap,
+        pageIndex: Int,
+        centerXFraction: Float,
+        centerYFraction: Float,
+        widthFraction: Float,
+        outputStream: OutputStream,
+        language: AppLanguage = AppLanguage.ID,
+        isCancelled: () -> Boolean = { false },
+    ): Int {
+        if (isCancelled()) {
+            throw CancellationException("PDF signing cancelled")
+        }
+        if (signatureBitmap.isRecycled || signatureBitmap.width <= 0 || signatureBitmap.height <= 0) {
+            throw IOException(localizedError(context, R.string.error_pdf_unreadable, language = language))
+        }
+        ensureInitialized(context)
+
+        val doc = loadDocumentWithByteCount(context, sourceUri, language).first
+        try {
+            val totalPages = doc.numberOfPages
+            if (totalPages <= 0) {
+                throw IOException(localizedError(context, R.string.error_pdf_empty_pages, language = language))
+            }
+            if (pageIndex !in 0 until totalPages) {
+                throw IOException(
+                    localizedError(
+                        context,
+                        R.string.error_reorder_invalid_page,
+                        pageIndex + 1,
+                        language = language,
+                    ),
+                )
+            }
+            if (isCancelled()) {
+                throw CancellationException("PDF signing cancelled")
+            }
+
+            val page = doc.getPage(pageIndex)
+            val cropBox = page.cropBox?.takeIf { it.width > 0f && it.height > 0f }
+                ?: page.mediaBox?.takeIf { it.width > 0f && it.height > 0f }
+                ?: throw IOException(localizedError(context, R.string.error_pdf_unreadable, language = language))
+
+            val llx = cropBox.lowerLeftX
+            val lly = cropBox.lowerLeftY
+            val cbW = cropBox.width
+            val cbH = cropBox.height
+            val rotation = PageImageProcessor.normalizeRotation(page.rotation)
+            val visualWidthPt = if (rotation == 90 || rotation == 270) cbH else cbW
+            val visualHeightPt = if (rotation == 90 || rotation == 270) cbW else cbH
+
+            val sigAspectRatio = signatureBitmap.width.toFloat() / signatureBitmap.height.toFloat()
+            val rect = calculateSignaturePdfRect(
+                pageWidthPt = visualWidthPt,
+                pageHeightPt = visualHeightPt,
+                sigAspectRatio = sigAspectRatio,
+                centerXFraction = centerXFraction,
+                centerYFraction = centerYFraction,
+                widthFraction = widthFraction,
+            )
+
+            val visualToPageMatrix = when (rotation) {
+                90 -> PdfMatrix(0f, 1f, -1f, 0f, llx + cbW, lly)
+                180 -> PdfMatrix(-1f, 0f, 0f, -1f, llx + cbW, lly + cbH)
+                270 -> PdfMatrix(0f, -1f, 1f, 0f, llx, lly + cbH)
+                else -> PdfMatrix(1f, 0f, 0f, 1f, llx, lly)
+            }
+
+            val pdImage = LosslessFactory.createFromImage(doc, signatureBitmap)
+            PDPageContentStream(
+                doc,
+                page,
+                PDPageContentStream.AppendMode.APPEND,
+                true,
+                true,
+            ).use { contentStream ->
+                contentStream.saveGraphicsState()
+                contentStream.transform(visualToPageMatrix)
+                contentStream.drawImage(pdImage, rect[0], rect[1], rect[2], rect[3])
+                contentStream.restoreGraphicsState()
+            }
+
+            if (isCancelled()) {
+                throw CancellationException("PDF signing cancelled")
+            }
+
+            doc.save(outputStream)
+            outputStream.flush()
+            return totalPages
+        } finally {
+            runCatching { doc.close() }
+        }
+    }
+
     private fun compressResources(
         doc: PDDocument,
         resources: PDResources?,
@@ -525,17 +767,19 @@ object PdfToolsEngine {
         context: Context,
         @StringRes resId: Int,
         vararg args: Any,
+        language: AppLanguage = AppPreferences.getLanguage(context),
     ): String = AppPreferences.createLocalizedContext(
         context,
-        AppPreferences.getLanguage(context),
+        language,
     ).getString(resId, *args)
 
     private fun loadDocumentWithByteCount(
         context: Context,
         uri: Uri,
+        language: AppLanguage = AppPreferences.getLanguage(context),
     ): Pair<PDDocument, Long> {
         val rawStream = openPdfInputStream(context, uri)
-            ?: throw IOException(localizedError(context, R.string.error_pdf_unreadable))
+            ?: throw IOException(localizedError(context, R.string.error_pdf_unreadable, language = language))
         val countingStream = CountingInputStream(rawStream)
         return try {
             countingStream.use { input ->
@@ -544,7 +788,7 @@ object PdfToolsEngine {
             }
         } catch (e: InvalidPasswordException) {
             throw SecurityException(
-                localizedError(context, R.string.error_pdf_password_protected),
+                localizedError(context, R.string.error_pdf_password_protected, language = language),
                 e,
             )
         }

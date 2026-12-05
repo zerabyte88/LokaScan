@@ -31,8 +31,77 @@ enum class AppThemeMode(val key: String) {
 }
 
 const val DEFAULT_SAVE_LOCATION_LABEL = "Documents/LokaScan"
-const val MAX_RECENT_EXPORTS = 10
+const val MAX_RECENT_EXPORTS = 50
+const val MAX_HOME_FEATURES = 8
 private const val RECENT_EXPORTS_CHARSET = "UTF-8"
+private const val HOME_FEATURES_EMPTY_SENTINEL = "NONE"
+
+enum class HomeFeature(val key: String) {
+    WATERMARK("watermark"),
+    ID_CARD("id_card"),
+    PDF_TO_IMAGES("pdf_to_images"),
+    EXTRACT_TEXT("extract_text"),
+    MERGE_PDF("merge_pdf"),
+    REORDER_PDF("reorder_pdf"),
+    COMPRESS_PDF("compress_pdf"),
+    PDF_TO_WORD("pdf_to_word"),
+    PROTECT_PDF("protect_pdf"),
+    SIGN_PDF("sign_pdf");
+
+    companion object {
+        fun fromKey(key: String?): HomeFeature? =
+            entries.firstOrNull { it.key.equals(key?.trim(), ignoreCase = true) }
+    }
+}
+
+val DEFAULT_HOME_FEATURES: List<HomeFeature> = HomeFeature.entries.take(MAX_HOME_FEATURES)
+
+fun encodeHomeFeatures(items: List<HomeFeature>): String {
+    val deduped = items.distinct().take(MAX_HOME_FEATURES)
+    if (deduped.isEmpty()) return HOME_FEATURES_EMPTY_SENTINEL
+    return deduped.joinToString(separator = ",") { it.key }
+}
+
+fun decodeHomeFeatures(raw: String?): List<HomeFeature> {
+    if (raw == null) return DEFAULT_HOME_FEATURES
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return DEFAULT_HOME_FEATURES
+    if (trimmed.equals(HOME_FEATURES_EMPTY_SENTINEL, ignoreCase = true)) return emptyList()
+    val parsed = trimmed.split(",")
+        .mapNotNull { HomeFeature.fromKey(it) }
+        .distinct()
+        .take(MAX_HOME_FEATURES)
+    return if (parsed.isEmpty()) DEFAULT_HOME_FEATURES else parsed
+}
+
+fun addHomeFeature(
+    existing: List<HomeFeature>,
+    feature: HomeFeature,
+    maxItems: Int = MAX_HOME_FEATURES,
+): List<HomeFeature> {
+    if (maxItems <= 0 || feature in existing || existing.size >= maxItems) return existing
+    return existing + feature
+}
+
+fun removeHomeFeature(
+    existing: List<HomeFeature>,
+    feature: HomeFeature,
+): List<HomeFeature> = existing.filterNot { it == feature }
+
+fun moveHomeFeature(
+    existing: List<HomeFeature>,
+    feature: HomeFeature,
+    delta: Int,
+): List<HomeFeature> {
+    if (delta == 0) return existing
+    val index = existing.indexOf(feature)
+    if (index < 0) return existing
+    val targetIndex = (index + delta).coerceIn(0, existing.lastIndex)
+    if (targetIndex == index) return existing
+    val mutable = existing.toMutableList()
+    mutable.add(targetIndex, mutable.removeAt(index))
+    return mutable.toList()
+}
 
 @Immutable
 data class RecentExport(
@@ -155,6 +224,7 @@ object AppPreferences {
     private const val KEY_SAVE_LOCATION_URI = "pdf_save_location_uri"
     private const val KEY_SAVE_LOCATION_NAME = "pdf_save_location_name"
     private const val KEY_RECENT_EXPORTS = "recent_exports"
+    private const val KEY_HOME_FEATURES = "home_features"
 
     fun getLanguage(context: Context): AppLanguage {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -253,6 +323,26 @@ object AppPreferences {
             .edit()
             .remove(KEY_RECENT_EXPORTS)
             .apply()
+    }
+
+    fun getHomeFeatures(context: Context): List<HomeFeature> {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return decodeHomeFeatures(prefs.getString(KEY_HOME_FEATURES, null))
+    }
+
+    fun saveHomeFeatures(context: Context, items: List<HomeFeature>) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_HOME_FEATURES, encodeHomeFeatures(items))
+            .apply()
+    }
+
+    fun resetHomeFeatures(context: Context): List<HomeFeature> {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_HOME_FEATURES)
+            .apply()
+        return DEFAULT_HOME_FEATURES
     }
 
     fun createLocalizedContext(base: Context, language: AppLanguage): Context {
