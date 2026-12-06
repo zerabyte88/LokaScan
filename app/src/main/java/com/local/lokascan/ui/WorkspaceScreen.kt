@@ -92,6 +92,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -151,6 +152,7 @@ import com.local.lokascan.filterRecentExports
 import com.local.lokascan.insertHomeFeatureAt
 import com.local.lokascan.removeHomeFeature
 import com.local.lokascan.reorderHomeFeature
+import com.local.lokascan.replaceHomeFeatureAt
 import com.local.lokascan.ui.theme.LokaMonoTabularStyle
 import com.local.lokascan.ui.theme.LokaTheme
 import com.local.lokascan.ui.theme.withTabularFigures
@@ -652,8 +654,6 @@ private data class ActiveFeatureDrag(
 fun AllFeaturesScreen(
     pinnedFeatures: List<HomeFeature>,
     isBusy: Boolean,
-    isEditing: Boolean,
-    onToggleEditing: (Boolean) -> Unit,
     onFeatureClick: (HomeFeature) -> Unit,
     onUpdatePinnedFeatures: (List<HomeFeature>) -> Unit,
     onResetFeatures: () -> Unit,
@@ -681,17 +681,145 @@ fun AllFeaturesScreen(
     val latestOnUpdatePinned by rememberUpdatedState(onUpdatePinnedFeatures)
     val latestIsBusy by rememberUpdatedState(isBusy)
 
-    LaunchedEffect(isEditing) {
-        if (!isEditing) {
-            activeDrag = null
-            showLimitReachedHint = false
-        }
-    }
-
     LaunchedEffect(showLimitReachedHint) {
         if (showLimitReachedHint) {
             delay(2200L)
             showLimitReachedHint = false
+        }
+    }
+
+    val currentDrag = activeDrag
+    val draggingPinned = currentDrag?.fromZone == FeatureDragZone.PINNED
+    val draggingAvailable = currentDrag?.fromZone == FeatureDragZone.AVAILABLE
+    val hoveringPinnedToSwap = draggingAvailable &&
+        currentDrag?.hoverZone == FeatureDragZone.PINNED &&
+        currentDrag.hoverTargetFeature != null &&
+        pinnedFeatures.size >= MAX_HOME_FEATURES
+    val hoveringPinnedToAdd = draggingAvailable &&
+        currentDrag?.hoverZone == FeatureDragZone.PINNED &&
+        pinnedFeatures.size < MAX_HOME_FEATURES
+    val hoveringPinnedAtLimitNoTile = draggingAvailable &&
+        currentDrag?.hoverZone == FeatureDragZone.PINNED &&
+        currentDrag.hoverTargetFeature == null &&
+        pinnedFeatures.size >= MAX_HOME_FEATURES
+    val hoveringAvailableToRemove = draggingPinned &&
+        currentDrag?.hoverZone == FeatureDragZone.AVAILABLE
+
+    fun startTileDrag(
+        feature: HomeFeature,
+        zone: FeatureDragZone,
+        localOffset: Offset,
+    ) {
+        if (latestIsBusy) return
+        val bounds = if (zone == FeatureDragZone.PINNED) {
+            pinnedTileBounds[feature]
+        } else {
+            availableTileBounds[feature]
+        } ?: return
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        activeDrag = ActiveFeatureDrag(
+            feature = feature,
+            fromZone = zone,
+            pointerRootPos = bounds.topLeft + localOffset,
+            tileSizePx = IntSize(
+                width = bounds.width.roundToInt().coerceAtLeast(1),
+                height = bounds.height.roundToInt().coerceAtLeast(1),
+            ),
+            hoverZone = zone,
+            hoverTargetFeature = null,
+        )
+    }
+
+    fun updateTileDrag(dragAmount: Offset) {
+        val drag = activeDrag ?: return
+        val nextPos = drag.pointerRootPos + dragAmount
+        val currentPinned = latestPinned
+        val hitPinnedEntry = pinnedTileBounds.entries.firstOrNull { (feature, rect) ->
+            feature in currentPinned && rect.contains(nextPos)
+        }
+        val (nextZone, nextTarget) = when {
+            hitPinnedEntry != null -> FeatureDragZone.PINNED to hitPinnedEntry.key
+            pinnedZoneBounds?.contains(nextPos) == true -> FeatureDragZone.PINNED to null
+            pinnedZoneBounds != null && nextPos.y < pinnedZoneBounds!!.top -> FeatureDragZone.PINNED to null
+            availableZoneBounds?.contains(nextPos) == true -> FeatureDragZone.AVAILABLE to null
+            pinnedZoneBounds != null && nextPos.y > pinnedZoneBounds!!.bottom ->
+                FeatureDragZone.AVAILABLE to null
+            else -> drag.hoverZone to null
+        }
+        activeDrag = drag.copy(
+            pointerRootPos = nextPos,
+            hoverZone = nextZone,
+            hoverTargetFeature = nextTarget,
+        )
+    }
+
+    fun finishTileDrag() {
+        val drag = activeDrag ?: return
+        activeDrag = null
+        val currentPinned = latestPinned
+        when {
+            drag.fromZone == FeatureDragZone.PINNED &&
+                drag.hoverZone == FeatureDragZone.AVAILABLE -> {
+                val updated = removeHomeFeature(currentPinned, drag.feature)
+                if (updated != currentPinned) {
+                    latestOnUpdatePinned(updated)
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
+            }
+
+            drag.fromZone == FeatureDragZone.AVAILABLE &&
+                drag.hoverZone == FeatureDragZone.PINNED -> {
+                val targetIdx = drag.hoverTargetFeature?.let { target ->
+                    currentPinned.indexOf(target).takeIf { it >= 0 }
+                }
+                when {
+                    currentPinned.size < MAX_HOME_FEATURES -> {
+                        val updated = insertHomeFeatureAt(
+                            existing = currentPinned,
+                            feature = drag.feature,
+                            targetIndex = targetIdx,
+                            maxItems = MAX_HOME_FEATURES,
+                        )
+                        if (updated != currentPinned) {
+                            latestOnUpdatePinned(updated)
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                    }
+
+                    targetIdx != null -> {
+                        val updated = replaceHomeFeatureAt(
+                            existing = currentPinned,
+                            feature = drag.feature,
+                            targetIndex = targetIdx,
+                            maxItems = MAX_HOME_FEATURES,
+                        )
+                        if (updated != currentPinned) {
+                            latestOnUpdatePinned(updated)
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                    }
+
+                    else -> {
+                        showLimitReachedHint = true
+                    }
+                }
+            }
+
+            drag.fromZone == FeatureDragZone.PINNED &&
+                drag.hoverZone == FeatureDragZone.PINNED -> {
+                val target = drag.hoverTargetFeature
+                if (target != null && target != drag.feature) {
+                    val fromIdx = currentPinned.indexOf(drag.feature)
+                    val toIdx = currentPinned.indexOf(target)
+                    if (fromIdx >= 0 && toIdx >= 0) {
+                        val updated = reorderHomeFeature(currentPinned, fromIdx, toIdx)
+                        if (updated != currentPinned) {
+                            latestOnUpdatePinned(updated)
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -718,9 +846,7 @@ fun AllFeaturesScreen(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     IconButton(
-                        onClick = {
-                            if (isEditing) onToggleEditing(false) else onBack()
-                        },
+                        onClick = onBack,
                         modifier = Modifier.size(48.dp),
                     ) {
                         Icon(
@@ -731,16 +857,14 @@ fun AllFeaturesScreen(
                         )
                     }
                     Text(
-                        text = stringResource(
-                            if (isEditing) R.string.features_customize_title else R.string.home_features_title,
-                        ),
+                        text = stringResource(R.string.home_features_title),
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onBackground,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    if (isEditing && showReset) {
+                    if (showReset) {
                         TextButton(
                             onClick = onResetFeatures,
                             enabled = !isBusy,
@@ -749,26 +873,13 @@ fun AllFeaturesScreen(
                             Text(
                                 text = stringResource(R.string.action_reset_features),
                                 style = MaterialTheme.typography.labelLarge,
-                                color = lokaColors.muted,
+                                color = if (isBusy) {
+                                    lokaColors.muted.copy(alpha = 0.45f)
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                },
                             )
                         }
-                    }
-                    TextButton(
-                        onClick = { onToggleEditing(!isEditing) },
-                        enabled = !isBusy,
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                        Text(
-                            text = stringResource(
-                                if (isEditing) R.string.action_done else R.string.action_customize_features,
-                            ),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (isBusy) {
-                                lokaColors.muted.copy(alpha = 0.45f)
-                            } else {
-                                MaterialTheme.colorScheme.primary
-                            },
-                        )
                     }
                 }
                 HorizontalDivider(
@@ -792,266 +903,90 @@ fun AllFeaturesScreen(
             ) {
                 bannerContent()
 
-                if (!isEditing) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .onGloballyPositioned { coords ->
+                            workspaceRootPos = coords.positionInRoot()
+                        },
+                ) {
                     Column(
                         modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
+                            .fillMaxSize()
+                            .verticalScroll(
+                                state = rememberScrollState(),
+                                enabled = activeDrag == null,
+                            )
                             .padding(horizontal = 16.dp, vertical = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        FeaturesGridPanel(
-                            features = HomeFeature.entries,
-                            enabled = !isBusy,
-                            onFeatureClick = onFeatureClick,
+                        // Unified single rounded card: pinned Home tools (top) + inline divider + available tools (bottom)
+                        Surface(
+                            shape = MaterialTheme.shapes.large,
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, lokaColors.hairline),
                             modifier = Modifier.fillMaxWidth(),
-                        )
-                        Text(
-                            text = stringResource(R.string.features_all_hint),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = lokaColors.muted,
-                            modifier = Modifier.padding(horizontal = 4.dp),
-                        )
-                    }
-                } else {
-                    val currentDrag = activeDrag
-                    val draggingPinned = currentDrag?.fromZone == FeatureDragZone.PINNED
-                    val draggingAvailable = currentDrag?.fromZone == FeatureDragZone.AVAILABLE
-                    val hoveringPinnedToAdd = draggingAvailable &&
-                        currentDrag?.hoverZone == FeatureDragZone.PINNED &&
-                        pinnedFeatures.size < MAX_HOME_FEATURES
-                    val hoveringAvailableToRemove = draggingPinned &&
-                        currentDrag?.hoverZone == FeatureDragZone.AVAILABLE
-
-                    fun startTileDrag(
-                        feature: HomeFeature,
-                        zone: FeatureDragZone,
-                        localOffset: Offset,
-                    ) {
-                        if (latestIsBusy) return
-                        val bounds = if (zone == FeatureDragZone.PINNED) {
-                            pinnedTileBounds[feature]
-                        } else {
-                            availableTileBounds[feature]
-                        } ?: return
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        activeDrag = ActiveFeatureDrag(
-                            feature = feature,
-                            fromZone = zone,
-                            pointerRootPos = bounds.topLeft + localOffset,
-                            tileSizePx = IntSize(
-                                width = bounds.width.roundToInt().coerceAtLeast(1),
-                                height = bounds.height.roundToInt().coerceAtLeast(1),
-                            ),
-                            hoverZone = zone,
-                            hoverTargetFeature = null,
-                        )
-                    }
-
-                    fun updateTileDrag(dragAmount: Offset) {
-                        val drag = activeDrag ?: return
-                        val nextPos = drag.pointerRootPos + dragAmount
-                        val hitPinnedEntry = pinnedTileBounds.entries.firstOrNull { (_, rect) ->
-                            rect.contains(nextPos)
-                        }
-                        val (nextZone, nextTarget) = when {
-                            hitPinnedEntry != null -> FeatureDragZone.PINNED to hitPinnedEntry.key
-                            pinnedZoneBounds?.contains(nextPos) == true -> FeatureDragZone.PINNED to null
-                            availableZoneBounds?.contains(nextPos) == true -> FeatureDragZone.AVAILABLE to null
-                            pinnedZoneBounds != null && nextPos.y > pinnedZoneBounds!!.bottom ->
-                                FeatureDragZone.AVAILABLE to null
-                            else -> drag.hoverZone to null
-                        }
-                        activeDrag = drag.copy(
-                            pointerRootPos = nextPos,
-                            hoverZone = nextZone,
-                            hoverTargetFeature = nextTarget,
-                        )
-                    }
-
-                    fun finishTileDrag() {
-                        val drag = activeDrag ?: return
-                        activeDrag = null
-                        val currentPinned = latestPinned
-                        when {
-                            drag.fromZone == FeatureDragZone.PINNED &&
-                                drag.hoverZone == FeatureDragZone.AVAILABLE -> {
-                                val updated = removeHomeFeature(currentPinned, drag.feature)
-                                if (updated != currentPinned) {
-                                    latestOnUpdatePinned(updated)
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                }
-                            }
-
-                            drag.fromZone == FeatureDragZone.AVAILABLE &&
-                                drag.hoverZone == FeatureDragZone.PINNED -> {
-                                if (currentPinned.size >= MAX_HOME_FEATURES) {
-                                    showLimitReachedHint = true
-                                } else {
-                                    val targetIdx = drag.hoverTargetFeature?.let { target ->
-                                        currentPinned.indexOf(target).takeIf { it >= 0 }
-                                    }
-                                    val updated = insertHomeFeatureAt(
-                                        existing = currentPinned,
-                                        feature = drag.feature,
-                                        targetIndex = targetIdx,
-                                        maxItems = MAX_HOME_FEATURES,
-                                    )
-                                    if (updated != currentPinned) {
-                                        latestOnUpdatePinned(updated)
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    }
-                                }
-                            }
-
-                            drag.fromZone == FeatureDragZone.PINNED &&
-                                drag.hoverZone == FeatureDragZone.PINNED -> {
-                                val target = drag.hoverTargetFeature
-                                if (target != null && target != drag.feature) {
-                                    val fromIdx = currentPinned.indexOf(drag.feature)
-                                    val toIdx = currentPinned.indexOf(target)
-                                    if (fromIdx >= 0 && toIdx >= 0) {
-                                        val updated = reorderHomeFeature(currentPinned, fromIdx, toIdx)
-                                        if (updated != currentPinned) {
-                                            latestOnUpdatePinned(updated)
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .onGloballyPositioned { coords ->
-                                workspaceRootPos = coords.positionInRoot()
-                            },
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .verticalScroll(
-                                    state = rememberScrollState(),
-                                    enabled = activeDrag == null,
-                                )
-                                .padding(horizontal = 16.dp, vertical = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
-                            // Upper Frame: Live Home Preview (Mockup #5)
-                            Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = lokaColors.raised,
-                                border = BorderStroke(1.dp, lokaColors.hairline),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Column(
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                // Top area: Pinned Home tools (4-column grid)
+                                Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                    ) {
-                                        Text(
-                                            text = stringResource(
-                                                R.string.features_preview_header,
-                                                pinnedFeatures.size,
-                                                MAX_HOME_FEATURES,
-                                            ),
-                                            style = MaterialTheme.typography.labelMedium.withTabularFigures(),
-                                            color = MaterialTheme.colorScheme.primary,
-                                        )
-                                        val topHintText = when {
-                                            showLimitReachedHint ||
-                                                (draggingAvailable && pinnedFeatures.size >= MAX_HOME_FEATURES) ->
-                                                stringResource(R.string.features_limit_reached, MAX_HOME_FEATURES)
-                                            hoveringPinnedToAdd ->
-                                                stringResource(R.string.features_drop_to_add)
-                                            else ->
-                                                stringResource(R.string.features_drag_hint)
-                                        }
-                                        val isLimitWarning = showLimitReachedHint ||
-                                            (draggingAvailable && pinnedFeatures.size >= MAX_HOME_FEATURES)
-                                        Text(
-                                            text = topHintText,
-                                            style = MaterialTheme.typography.labelSmall.withTabularFigures(),
-                                            color = when {
-                                                isLimitWarning -> MaterialTheme.colorScheme.error
-                                                hoveringPinnedToAdd -> MaterialTheme.colorScheme.primary
-                                                else -> lokaColors.muted
+                                        .background(
+                                            when {
+                                                hoveringPinnedToAdd || hoveringPinnedToSwap ->
+                                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                                                else -> MaterialTheme.colorScheme.surface
                                             },
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
                                         )
-                                    }
-
-                                    // Pinned 4-column drag target card
-                                    Surface(
-                                        shape = MaterialTheme.shapes.large,
-                                        color = if (hoveringPinnedToAdd) {
-                                            MaterialTheme.colorScheme.primaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.surface
+                                        .onGloballyPositioned { coords ->
+                                            pinnedZoneBounds = coords.boundsInRoot()
                                         },
-                                        border = BorderStroke(
-                                            width = if (hoveringPinnedToAdd) 1.5.dp else 1.dp,
-                                            color = if (hoveringPinnedToAdd) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                lokaColors.hairline
-                                            },
-                                        ),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .onGloballyPositioned { coords ->
-                                                pinnedZoneBounds = coords.boundsInRoot()
-                                            },
-                                    ) {
-                                        if (pinnedFeatures.isEmpty()) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .heightIn(min = 104.dp)
-                                                    .padding(16.dp),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Text(
-                                                    text = stringResource(R.string.features_pinned_drag_empty),
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = lokaColors.muted,
-                                                    textAlign = TextAlign.Center,
-                                                )
-                                            }
-                                        } else {
-                                            Column(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(horizontal = 6.dp, vertical = 10.dp),
-                                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                                            ) {
-                                                pinnedFeatures.chunked(4).forEach { rowTools ->
-                                                    Row(
-                                                        modifier = Modifier.fillMaxWidth(),
-                                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                                    ) {
-                                                        rowTools.forEach { feature ->
+                                ) {
+                                    if (pinnedFeatures.isEmpty()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 96.dp)
+                                                .padding(16.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.features_pinned_drag_empty),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = lokaColors.muted,
+                                                textAlign = TextAlign.Center,
+                                            )
+                                        }
+                                    } else {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 6.dp, vertical = 10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            pinnedFeatures.chunked(4).forEach { rowTools ->
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                                ) {
+                                                    rowTools.forEach { feature ->
+                                                        key(feature) {
                                                             DraggableFeatureTile(
                                                                 feature = feature,
                                                                 isMutedStyle = false,
+                                                                enabled = !isBusy,
+                                                                isAnyDragActive = currentDrag != null,
                                                                 isDraggedSource = currentDrag?.feature == feature,
                                                                 isDropTarget = currentDrag != null &&
                                                                     currentDrag.hoverTargetFeature == feature &&
-                                                                    currentDrag.feature != feature &&
-                                                                    (draggingPinned || pinnedFeatures.size < MAX_HOME_FEATURES),
+                                                                    currentDrag.feature != feature,
+                                                                onClick = {
+                                                                    if (!latestIsBusy && activeDrag == null) {
+                                                                        onFeatureClick(feature)
+                                                                    }
+                                                                },
                                                                 onBoundsChanged = { rect ->
                                                                     pinnedTileBounds[feature] = rect
                                                                 },
@@ -1067,111 +1002,100 @@ fun AllFeaturesScreen(
                                                                 modifier = Modifier.weight(1f),
                                                             )
                                                         }
-                                                        repeat(4 - rowTools.size) {
-                                                            Spacer(modifier = Modifier.weight(1f))
-                                                        }
+                                                    }
+                                                    repeat(4 - rowTools.size) {
+                                                        Spacer(modifier = Modifier.weight(1f))
                                                     }
                                                 }
                                             }
                                         }
                                     }
-
-                                    // Faint non-interactive "Terbaru" ghost preview for Home context
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 4.dp)
-                                            .graphicsLayer { alpha = 0.50f },
-                                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.recent_exports_title),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = lokaColors.muted,
-                                        )
-                                        Surface(
-                                            shape = MaterialTheme.shapes.medium,
-                                            color = MaterialTheme.colorScheme.surface,
-                                            border = BorderStroke(1.dp, lokaColors.hairline),
-                                            modifier = Modifier.fillMaxWidth(),
-                                        ) {
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(20.dp)
-                                                        .clip(RoundedCornerShape(6.dp))
-                                                        .background(lokaColors.raised),
-                                                )
-                                                Box(
-                                                    modifier = Modifier
-                                                        .width(120.dp)
-                                                        .height(8.dp)
-                                                        .clip(RoundedCornerShape(4.dp))
-                                                        .background(lokaColors.muted.copy(alpha = 0.35f)),
-                                                )
-                                            }
-                                        }
-                                    }
                                 }
-                            }
 
-                            // Lower Section: Available Features Shelf & Drop-to-Remove Zone
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
+                                // Subtle inline divider inside the single card
+                                val dividerLineColor = when {
+                                    hoveringAvailableToRemove || showLimitReachedHint || hoveringPinnedAtLimitNoTile ->
+                                        MaterialTheme.colorScheme.error.copy(alpha = 0.40f)
+                                    hoveringPinnedToAdd || hoveringPinnedToSwap ->
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                    else -> lokaColors.hairline
+                                }
+                                val dividerBandColor = when {
+                                    hoveringAvailableToRemove ->
+                                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.70f)
+                                    hoveringPinnedToAdd || hoveringPinnedToSwap ->
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.60f)
+                                    showLimitReachedHint || hoveringPinnedAtLimitNoTile ->
+                                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+                                    else -> lokaColors.raised
+                                }
+                                HorizontalDivider(
+                                    thickness = 1.dp,
+                                    color = dividerLineColor,
+                                )
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 4.dp),
+                                        .background(dividerBandColor)
+                                        .padding(horizontal = 12.dp, vertical = 7.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     Text(
-                                        text = stringResource(R.string.features_available_section),
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = lokaColors.muted,
-                                    )
-                                    Text(
                                         text = stringResource(
-                                            if (draggingPinned) {
-                                                R.string.features_drop_to_remove
-                                            } else {
-                                                R.string.features_drag_up_hint
-                                            },
+                                            R.string.features_pinned_section,
+                                            pinnedFeatures.size,
+                                            MAX_HOME_FEATURES,
                                         ),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (draggingPinned) {
-                                            MaterialTheme.colorScheme.error
+                                        style = MaterialTheme.typography.labelMedium.withTabularFigures(),
+                                        color = if (hoveringAvailableToRemove) {
+                                            MaterialTheme.colorScheme.onErrorContainer
                                         } else {
-                                            lokaColors.muted
+                                            MaterialTheme.colorScheme.primary
                                         },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Spacer(modifier = Modifier.weight(1f))
+                                    val rightLabelText = when {
+                                        hoveringAvailableToRemove ->
+                                            stringResource(R.string.features_drop_to_remove)
+                                        hoveringPinnedToSwap ->
+                                            stringResource(R.string.features_drop_to_swap)
+                                        hoveringPinnedToAdd ->
+                                            stringResource(R.string.features_drop_to_add)
+                                        showLimitReachedHint || hoveringPinnedAtLimitNoTile ->
+                                            stringResource(R.string.features_limit_reached, MAX_HOME_FEATURES)
+                                        else ->
+                                            stringResource(R.string.features_available_section)
+                                    }
+                                    val rightLabelColor = when {
+                                        hoveringAvailableToRemove || showLimitReachedHint || hoveringPinnedAtLimitNoTile ->
+                                            MaterialTheme.colorScheme.error
+                                        hoveringPinnedToSwap || hoveringPinnedToAdd ->
+                                            MaterialTheme.colorScheme.primary
+                                        else -> lokaColors.muted
+                                    }
+                                    Text(
+                                        text = rightLabelText,
+                                        style = MaterialTheme.typography.labelSmall.withTabularFigures(),
+                                        color = rightLabelColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
 
-                                Surface(
-                                    shape = MaterialTheme.shapes.large,
-                                    color = if (hoveringAvailableToRemove) {
-                                        MaterialTheme.colorScheme.errorContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.surface
-                                    },
-                                    border = BorderStroke(
-                                        width = if (draggingPinned) 1.5.dp else 1.dp,
-                                        color = when {
-                                            hoveringAvailableToRemove -> MaterialTheme.colorScheme.error
-                                            draggingPinned -> MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
-                                            else -> MaterialTheme.colorScheme.outline
-                                        },
-                                    ),
+                                // Bottom area: Unpinned / available tools inside the same card
+                                Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .background(
+                                            if (hoveringAvailableToRemove) {
+                                                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
+                                            } else {
+                                                lokaColors.raised
+                                            },
+                                        )
                                         .onGloballyPositioned { coords ->
                                             availableZoneBounds = coords.boundsInRoot()
                                         },
@@ -1180,7 +1104,7 @@ fun AllFeaturesScreen(
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .heightIn(min = 96.dp)
+                                                .heightIn(min = 88.dp)
                                                 .padding(16.dp),
                                             contentAlignment = Alignment.Center,
                                         ) {
@@ -1208,25 +1132,34 @@ fun AllFeaturesScreen(
                                                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                                                 ) {
                                                     rowTools.forEach { feature ->
-                                                        DraggableFeatureTile(
-                                                            feature = feature,
-                                                            isMutedStyle = true,
-                                                            isDraggedSource = currentDrag?.feature == feature,
-                                                            isDropTarget = false,
-                                                            onBoundsChanged = { rect ->
-                                                                availableTileBounds[feature] = rect
-                                                            },
-                                                            onBoundsDisposed = {
-                                                                availableTileBounds.remove(feature)
-                                                            },
-                                                            onDragStart = { offset ->
-                                                                startTileDrag(feature, FeatureDragZone.AVAILABLE, offset)
-                                                            },
-                                                            onDrag = ::updateTileDrag,
-                                                            onDragEnd = ::finishTileDrag,
-                                                            onDragCancel = { activeDrag = null },
-                                                            modifier = Modifier.weight(1f),
-                                                        )
+                                                        key(feature) {
+                                                            DraggableFeatureTile(
+                                                                feature = feature,
+                                                                isMutedStyle = true,
+                                                                enabled = !isBusy,
+                                                                isAnyDragActive = currentDrag != null,
+                                                                isDraggedSource = currentDrag?.feature == feature,
+                                                                isDropTarget = false,
+                                                                onClick = {
+                                                                    if (!latestIsBusy && activeDrag == null) {
+                                                                        onFeatureClick(feature)
+                                                                    }
+                                                                },
+                                                                onBoundsChanged = { rect ->
+                                                                    availableTileBounds[feature] = rect
+                                                                },
+                                                                onBoundsDisposed = {
+                                                                    availableTileBounds.remove(feature)
+                                                                },
+                                                                onDragStart = { offset ->
+                                                                    startTileDrag(feature, FeatureDragZone.AVAILABLE, offset)
+                                                                },
+                                                                onDrag = ::updateTileDrag,
+                                                                onDragEnd = ::finishTileDrag,
+                                                                onDragCancel = { activeDrag = null },
+                                                                modifier = Modifier.weight(1f),
+                                                            )
+                                                        }
                                                     }
                                                     repeat(4 - rowTools.size) {
                                                         Spacer(modifier = Modifier.weight(1f))
@@ -1239,53 +1172,60 @@ fun AllFeaturesScreen(
                             }
                         }
 
-                        // Floating drag ghost following finger smoothly across zones
-                        if (currentDrag != null) {
-                            val ghostWidthDp = with(density) { currentDrag.tileSizePx.width.toDp() }
-                            val ghostOffsetX = (
-                                currentDrag.pointerRootPos.x -
-                                    workspaceRootPos.x -
-                                    currentDrag.tileSizePx.width / 2f
-                                ).roundToInt()
-                            val ghostOffsetY = (
-                                currentDrag.pointerRootPos.y -
-                                    workspaceRootPos.y -
-                                    currentDrag.tileSizePx.height / 2f
-                                ).roundToInt()
-                            val isRemovingGhost = currentDrag.fromZone == FeatureDragZone.PINNED &&
-                                currentDrag.hoverZone == FeatureDragZone.AVAILABLE
+                        Text(
+                            text = stringResource(R.string.features_all_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = lokaColors.muted,
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                        )
+                    }
 
-                            Surface(
-                                shape = MaterialTheme.shapes.medium,
+                    // Floating drag ghost following finger smoothly across zones
+                    if (currentDrag != null) {
+                        val ghostWidthDp = with(density) { currentDrag.tileSizePx.width.toDp() }
+                        val ghostOffsetX = (
+                            currentDrag.pointerRootPos.x -
+                                workspaceRootPos.x -
+                                currentDrag.tileSizePx.width / 2f
+                            ).roundToInt()
+                        val ghostOffsetY = (
+                            currentDrag.pointerRootPos.y -
+                                workspaceRootPos.y -
+                                currentDrag.tileSizePx.height / 2f
+                            ).roundToInt()
+                        val isRemovingGhost = currentDrag.fromZone == FeatureDragZone.PINNED &&
+                            currentDrag.hoverZone == FeatureDragZone.AVAILABLE
+
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = if (isRemovingGhost) {
+                                MaterialTheme.colorScheme.errorContainer
+                            } else {
+                                MaterialTheme.colorScheme.surface
+                            },
+                            border = BorderStroke(
+                                width = 1.5.dp,
                                 color = if (isRemovingGhost) {
-                                    MaterialTheme.colorScheme.errorContainer
+                                    MaterialTheme.colorScheme.error
                                 } else {
-                                    MaterialTheme.colorScheme.surface
+                                    MaterialTheme.colorScheme.primary
                                 },
-                                border = BorderStroke(
-                                    width = 1.5.dp,
-                                    color = if (isRemovingGhost) {
-                                        MaterialTheme.colorScheme.error
-                                    } else {
-                                        MaterialTheme.colorScheme.primary
-                                    },
-                                ),
-                                shadowElevation = 8.dp,
-                                modifier = Modifier
-                                    .offset { IntOffset(ghostOffsetX, ghostOffsetY) }
-                                    .width(ghostWidthDp)
-                                    .zIndex(10f)
-                                    .graphicsLayer {
-                                        scaleX = 1.06f
-                                        scaleY = 1.06f
-                                    },
-                            ) {
-                                FeatureTileVisualContent(
-                                    feature = currentDrag.feature,
-                                    isMutedStyle = false,
-                                    isRemoving = isRemovingGhost,
-                                )
-                            }
+                            ),
+                            shadowElevation = 8.dp,
+                            modifier = Modifier
+                                .offset { IntOffset(ghostOffsetX, ghostOffsetY) }
+                                .width(ghostWidthDp)
+                                .zIndex(10f)
+                                .graphicsLayer {
+                                    scaleX = 1.06f
+                                    scaleY = 1.06f
+                                },
+                        ) {
+                            FeatureTileVisualContent(
+                                feature = currentDrag.feature,
+                                isMutedStyle = false,
+                                isRemoving = isRemovingGhost,
+                            )
                         }
                     }
                 }
@@ -1298,8 +1238,11 @@ fun AllFeaturesScreen(
 private fun DraggableFeatureTile(
     feature: HomeFeature,
     isMutedStyle: Boolean,
+    enabled: Boolean,
+    isAnyDragActive: Boolean,
     isDraggedSource: Boolean,
     isDropTarget: Boolean,
+    onClick: () -> Unit,
     onBoundsChanged: (Rect) -> Unit,
     onBoundsDisposed: () -> Unit,
     onDragStart: (Offset) -> Unit,
@@ -1332,13 +1275,22 @@ private fun DraggableFeatureTile(
                 },
             )
             .graphicsLayer {
-                alpha = if (isDraggedSource) 0.25f else 1f
+                alpha = when {
+                    isDraggedSource -> 0.25f
+                    !enabled -> 0.55f
+                    else -> 1f
+                }
                 scaleX = if (isDraggedSource) 0.95f else 1f
                 scaleY = if (isDraggedSource) 0.95f else 1f
             }
             .onGloballyPositioned { coords ->
                 onBoundsChanged(coords.boundsInRoot())
             }
+            .clickable(
+                enabled = enabled && !isAnyDragActive,
+                role = Role.Button,
+                onClick = onClick,
+            )
             .pointerInput(feature) {
                 detectDragGesturesAfterLongPress(
                     onDragStart = { offset -> latestOnDragStart(offset) },
@@ -1381,7 +1333,7 @@ private fun FeatureTileVisualContent(
                 .background(
                     color = when {
                         isRemoving -> MaterialTheme.colorScheme.error.copy(alpha = 0.14f)
-                        isMutedStyle -> lokaColors.raised
+                        isMutedStyle -> MaterialTheme.colorScheme.surface
                         else -> MaterialTheme.colorScheme.primaryContainer
                     },
                     shape = RoundedCornerShape(10.dp),

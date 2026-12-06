@@ -318,7 +318,6 @@ private fun LokaScanApp(
         var pendingConfirmActionName by rememberSaveable { mutableStateOf<String?>(null) }
         var showSettings by rememberSaveable { mutableStateOf(false) }
         var showAllFeatures by rememberSaveable { mutableStateOf(false) }
-        var editingHomeFeatures by rememberSaveable { mutableStateOf(false) }
         var showRecentsHistory by rememberSaveable { mutableStateOf(false) }
 
         val pendingConfirmAction = pendingConfirmActionName?.let { name ->
@@ -375,11 +374,7 @@ private fun LokaScanApp(
         }
 
         BackHandler(enabled = activeScreen == ActiveScreen.ALL_FEATURES) {
-            if (editingHomeFeatures) {
-                editingHomeFeatures = false
-            } else {
-                showAllFeatures = false
-            }
+            showAllFeatures = false
         }
 
         BackHandler(enabled = activeScreen == ActiveScreen.RECENTS) {
@@ -588,7 +583,6 @@ private fun LokaScanApp(
             onConsumeIncomingIntent()
             showSettings = false
             showAllFeatures = false
-            editingHomeFeatures = false
             showRecentsHistory = false
             when (intentToProcess.action) {
                 ACTION_SHORTCUT_SCAN -> {
@@ -650,7 +644,6 @@ private fun LokaScanApp(
         }
         val handleFeatureClick: (HomeFeature) -> Unit = { feature ->
             showAllFeatures = false
-            editingHomeFeatures = false
             when (feature) {
                 HomeFeature.WATERMARK -> {
                     runCatching {
@@ -869,15 +862,10 @@ private fun LokaScanApp(
                     AllFeaturesScreen(
                         pinnedFeatures = uiState.homeFeatures,
                         isBusy = isBusy,
-                        isEditing = editingHomeFeatures,
-                        onToggleEditing = { editingHomeFeatures = it },
                         onFeatureClick = handleFeatureClick,
                         onUpdatePinnedFeatures = viewModel::setHomeFeatures,
                         onResetFeatures = viewModel::resetHomeFeaturesToDefault,
-                        onBack = {
-                            editingHomeFeatures = false
-                            showAllFeatures = false
-                        },
+                        onBack = { showAllFeatures = false },
                         bannerContent = sharedBanners,
                         snackbarHost = sharedSnackbarHost,
                     )
@@ -997,10 +985,7 @@ private fun LokaScanApp(
                                             recentExports = uiState.recentExports,
                                             isBusy = isBusy,
                                             onFeatureClick = handleFeatureClick,
-                                            onOpenAllFeatures = {
-                                                editingHomeFeatures = false
-                                                showAllFeatures = true
-                                            },
+                                            onOpenAllFeatures = { showAllFeatures = true },
                                             onOpenAllRecents = { showRecentsHistory = true },
                                             onOpenRecentExport = handleOpenRecentExport,
                                             onShareRecentExport = handleShareRecentExport,

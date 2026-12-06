@@ -5,7 +5,7 @@
 
   **Offline Android document scanner and PDF toolkit for scanning, editing, and converting files without internet access.**
 
-  [![Version](https://img.shields.io/badge/Version-v1.6.0-1D5FD6.svg?style=flat-square)](https://github.com/zerabyte88/LokaScan/releases)
+  [![Version](https://img.shields.io/badge/Version-v1.6.1-1D5FD6.svg?style=flat-square)](https://github.com/zerabyte88/LokaScan/releases)
   [![Platform](https://img.shields.io/badge/Platform-Android%2010%2B-10b981.svg?style=flat-square&logo=android&logoColor=white)](https://github.com/zerabyte88/LokaScan/releases)
   [![Architecture](https://img.shields.io/badge/Arch-arm64--v8a-8b5cf6.svg?style=flat-square&logo=arm&logoColor=white)](https://github.com/zerabyte88/LokaScan/releases)
   [![Engine](https://img.shields.io/badge/Engine-Kotlin%20%7C%20Jetpack%20Compose-6366f1.svg?style=flat-square)](https://github.com/zerabyte88/LokaScan/releases)
@@ -30,7 +30,7 @@ Everything runs on your phone, with no internet connection, no account, and no c
 
 ### Home & Recent Files
 
-- **Customizable Quick Tools**: Open your favorite tools right from the top of the home screen, tap **Features** to see all 12 tools, or tap **Customize** to arrange up to 8 home shortcuts using a live Home preview with hold-and-drag reordering and drag-down removal.
+- **Customizable Quick Tools**: Open your favorite tools right from the top of the home screen, or tap **Features** to view all 12 tools in one unified screen where you can tap to open any tool, hold and drag to reorder up to 8 home shortcuts, drag down to remove, or drag up to add or swap.
 - **Recent Files & Search**: Reopen, share, or remove your recently saved PDF and Word files from the home screen, or tap **Recents** to search and filter up to 50 recent files by filename or folder, with a confirmation prompt before clearing history.
 - **Share to LokaScan**: Share PDFs or photos directly to LokaScan from other apps (such as WhatsApp, Files, or Gallery) to create a PDF, extract text, merge, split, unlock, sign, or edit right away.
 - **Quick Scan & App Shortcuts**: Tap the `+` button at the bottom of the screen to scan immediately, or long-press the LokaScan launcher icon to jump directly into **Scan document**, **ID Card Mode**, or **Extract text (OCR)**.
@@ -41,7 +41,7 @@ Everything runs on your phone, with no internet connection, no account, and no c
 - **Add More Pages**: Append new pages to an existing scan at any time without starting over.
 - **Filters & Batch Apply**: Choose from 6 filters (*Original*, *Bright*, *Grayscale*, *Document*, *B & W*, *Warm*), with **Apply to all** to update every page at once.
 - **Arrange & Rotate**: Rotate pages in 90° steps, reorder pages by dragging or using buttons, and delete individual pages with undo support.
-- **Compact Save PDF Sheet**: Configure quality (**Standard** or **Compact**), page layout (**Standard** or **ID Card**), paper size (**A4**, **F4 / Folio**, or **Fit image**), optional diagonal watermarks (with quick date presets), and **Enable text search** (embeds OCR text so you can search and copy text inside the PDF) from a single grouped bottom sheet.
+- **Compact Save PDF Sheet**: Configure quality (**Standard** or **Small**), page layout (**Standard** or **ID Card**), paper size (**A4**, **F4 / Folio**, or **Fit image**), optional diagonal watermarks (with quick date presets), and **Enable text search** (embeds OCR text so you can search and copy text inside the PDF) from a single grouped bottom sheet.
 - **Flexible Save Folders**: Saves PDFs to `Documents/LokaScan` and images to `Pictures/LokaScan` by default, or to any custom folders you choose in Settings.
 
 ### PDF Tools & Conversion
@@ -150,7 +150,7 @@ Workflow [`.github/workflows/android-build.yml`](.github/workflows/android-build
 
 #### Signed Release APK (Pre-release)
 
-On `push` (`main`, `master`, `v*`) and `workflow_dispatch`, CI builds a signed release APK (`LokaScan-v1.6.0-arm64-v8a.apk` and `.sha256`), uploads it as `lokascan-release-apk`, and publishes it to **GitHub Releases** as a **pre-release** (not marked as Latest) when all 4 repository secrets are configured:
+On `push` (`main`, `master`, `v*`) and `workflow_dispatch`, CI builds a signed release APK (`LokaScan-v1.6.1-arm64-v8a.apk` and `.sha256`), uploads it as `lokascan-release-apk`, and publishes it to **GitHub Releases** as a **pre-release** (not marked as Latest) when all 4 repository secrets are configured:
 
 <div align="center">
 

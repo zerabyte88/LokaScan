@@ -5,7 +5,7 @@
 
   **Aplikasi pemindai dokumen dan pengolah PDF offline untuk Android tanpa akses internet.**
 
-  [![Version](https://img.shields.io/badge/Version-v1.6.0-1D5FD6.svg?style=flat-square)](https://github.com/zerabyte88/LokaScan/releases)
+  [![Version](https://img.shields.io/badge/Version-v1.6.1-1D5FD6.svg?style=flat-square)](https://github.com/zerabyte88/LokaScan/releases)
   [![Platform](https://img.shields.io/badge/Platform-Android%2010%2B-10b981.svg?style=flat-square&logo=android&logoColor=white)](https://github.com/zerabyte88/LokaScan/releases)
   [![Architecture](https://img.shields.io/badge/Arch-arm64--v8a-8b5cf6.svg?style=flat-square&logo=arm&logoColor=white)](https://github.com/zerabyte88/LokaScan/releases)
   [![Engine](https://img.shields.io/badge/Engine-Kotlin%20%7C%20Jetpack%20Compose-6366f1.svg?style=flat-square)](https://github.com/zerabyte88/LokaScan/releases)
@@ -30,7 +30,7 @@ Semua proses berjalan langsung di HP Anda, tanpa koneksi internet, tanpa akun, d
 
 ### Beranda & File Terbaru
 
-- **Pintasan Fitur yang Bisa Diatur**: Buka alat favorit langsung dari bagian atas beranda, ketuk **Fitur** untuk melihat semua 12 alat, atau ketuk **Atur** untuk menyusun hingga 8 pintasan di beranda lewat pratinjau langsung (tahan dan geser untuk mengurutkan, tarik ke bawah untuk menghapus, atau tarik ke atas untuk memasang).
+- **Pintasan Fitur yang Bisa Diatur**: Buka alat favorit langsung dari bagian atas beranda, atau ketuk **Fitur** untuk melihat semua 12 alat dalam satu layar terpadu: ketuk untuk langsung membuka alat, tahan dan geser untuk menyusun hingga 8 pintasan beranda, geser ke bawah untuk menghapus, atau geser ke atas untuk memasang dan menukar.
 - **File Terbaru & Pencarian**: Buka kembali, bagikan, atau hapus daftar file PDF dan Word terbaru langsung dari beranda, atau ketuk **Terbaru** untuk mencari hingga 50 riwayat file berdasarkan nama atau folder, lengkap dengan konfirmasi sebelum membersihkan daftar.
 - **Bagikan ke LokaScan**: Bagikan PDF atau foto langsung dari aplikasi lain (seperti WhatsApp, File, atau Galeri) ke LokaScan untuk langsung membuat PDF, membaca teks, menggabung, memisah, membuka kunci, menandatangani, atau mengedit.
 - **Pindai Cepat & Pintasan Aplikasi**: Ketuk tombol `+` di bawah layar untuk langsung memindai, atau tahan ikon aplikasi LokaScan di layar utama HP untuk langsung masuk ke **Pindai dokumen**, **Mode ID Card**, atau **Ekstrak teks**.
@@ -41,7 +41,7 @@ Semua proses berjalan langsung di HP Anda, tanpa koneksi internet, tanpa akun, d
 - **Tambah Halaman Kapan Saja**: Tambahkan halaman baru ke sesi pindai yang sedang dibuka tanpa harus mengulang dari awal.
 - **Filter & Terapkan ke Semua**: Pilih dari 6 filter (*Asli*, *Cerah*, *Abu-abu*, *Dokumen*, *Hitam putih*, *Hangat*), lengkap dengan tombol **Terapkan ke semua**.
 - **Atur Urutan & Putar**: Putar halaman per 90°, tahan dan geser untuk mengubah urutan, serta hapus halaman tertentu dengan opsi urungkan.
-- **Menu Simpan PDF yang Ringkas**: Atur kualitas (**Standar** atau **Ringkas**), tata letak (**Normal** atau **ID Card**), ukuran kertas (**A4**, **F4 / Folio**, atau **Pas gambar**), watermark diagonal opsional (dengan preset tanggal cepat), dan **Aktifkan pencarian teks** (agar tulisan di dalam PDF bisa dicari dan disalin) dalam satu bottom sheet yang rapi.
+- **Menu Simpan PDF yang Ringkas**: Atur kualitas (**Standar** atau **Kecil**), tata letak (**Normal** atau **ID Card**), ukuran kertas (**A4**, **F4 / Folio**, atau **Pas gambar**), watermark diagonal opsional (dengan preset tanggal cepat), dan **Aktifkan pencarian teks** (agar tulisan di dalam PDF bisa dicari dan disalin) dalam satu bottom sheet yang rapi.
 - **Folder Simpan Fleksibel**: Secara bawaan menyimpan PDF ke `Documents/LokaScan` dan gambar ke `Pictures/LokaScan`, atau ke folder pilihan Anda sendiri di Pengaturan.
 
 ### Alat PDF & Konversi
@@ -150,7 +150,7 @@ Workflow [`.github/workflows/android-build.yml`](.github/workflows/android-build
 
 #### Signed Release APK (Pre-release)
 
-Pada `push` (`main`, `master`, `v*`) dan `workflow_dispatch`, CI membuild release APK bertanda tangan (`LokaScan-v1.6.0-arm64-v8a.apk` dan `.sha256`), mengunggahnya sebagai `lokascan-release-apk`, dan mempublikasikannya ke **GitHub Releases** sebagai **pre-release** (tidak ditandai sebagai Latest) jika keempat secret repositori berikut terisi:
+Pada `push` (`main`, `master`, `v*`) dan `workflow_dispatch`, CI membuild release APK bertanda tangan (`LokaScan-v1.6.1-arm64-v8a.apk` dan `.sha256`), mengunggahnya sebagai `lokascan-release-apk`, dan mempublikasikannya ke **GitHub Releases** sebagai **pre-release** (tidak ditandai sebagai Latest) jika keempat secret repositori berikut terisi:
 
 <div align="center">
 

@@ -133,6 +133,20 @@ fun insertHomeFeatureAt(
     return mutable.toList()
 }
 
+fun replaceHomeFeatureAt(
+    existing: List<HomeFeature>,
+    feature: HomeFeature,
+    targetIndex: Int,
+    maxItems: Int = MAX_HOME_FEATURES,
+): List<HomeFeature> {
+    if (maxItems <= 0 || feature in existing || targetIndex !in existing.indices || targetIndex >= maxItems) {
+        return existing
+    }
+    val mutable = existing.take(maxItems).toMutableList()
+    mutable[targetIndex] = feature
+    return mutable.toList()
+}
+
 @Immutable
 data class RecentExport(
     val uri: String,

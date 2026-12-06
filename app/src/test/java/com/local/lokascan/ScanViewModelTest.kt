@@ -1137,6 +1137,45 @@ class ScanViewModelTest {
     }
 
     @Test
+    fun replaceHomeFeatureAt_swapsTargetSlotAndGuardsEdgeCases() {
+        val fullHome = DEFAULT_HOME_FEATURES
+        assertEquals(MAX_HOME_FEATURES, fullHome.size)
+
+        val swappedMiddle = replaceHomeFeatureAt(
+            existing = fullHome,
+            feature = HomeFeature.SIGN_PDF,
+            targetIndex = 2,
+        )
+        assertEquals(MAX_HOME_FEATURES, swappedMiddle.size)
+        assertEquals(HomeFeature.SIGN_PDF, swappedMiddle[2])
+        assertFalse(fullHome[2] in swappedMiddle)
+        assertEquals(fullHome[0], swappedMiddle[0])
+        assertEquals(fullHome[1], swappedMiddle[1])
+        assertEquals(fullHome.drop(3), swappedMiddle.drop(3))
+
+        val swappedFirst = replaceHomeFeatureAt(fullHome, HomeFeature.SPLIT_PDF, targetIndex = 0)
+        assertEquals(HomeFeature.SPLIT_PDF, swappedFirst.first())
+        assertEquals(fullHome.drop(1), swappedFirst.drop(1))
+
+        val swappedLast = replaceHomeFeatureAt(fullHome, HomeFeature.UNLOCK_PDF, targetIndex = fullHome.lastIndex)
+        assertEquals(HomeFeature.UNLOCK_PDF, swappedLast.last())
+        assertEquals(fullHome.dropLast(1), swappedLast.dropLast(1))
+
+        val partial = listOf(HomeFeature.WATERMARK, HomeFeature.ID_CARD)
+        val swappedPartial = replaceHomeFeatureAt(partial, HomeFeature.PROTECT_PDF, targetIndex = 1)
+        assertEquals(listOf(HomeFeature.WATERMARK, HomeFeature.PROTECT_PDF), swappedPartial)
+
+        // Already pinned feature, out-of-bounds target, empty list, or invalid maxItems return original list
+        assertSame(fullHome, replaceHomeFeatureAt(fullHome, fullHome[0], targetIndex = 3))
+        assertSame(fullHome, replaceHomeFeatureAt(fullHome, HomeFeature.SIGN_PDF, targetIndex = -1))
+        assertSame(fullHome, replaceHomeFeatureAt(fullHome, HomeFeature.SIGN_PDF, targetIndex = fullHome.size))
+        assertSame(fullHome, replaceHomeFeatureAt(fullHome, HomeFeature.SIGN_PDF, targetIndex = 2, maxItems = 0))
+        assertSame(fullHome, replaceHomeFeatureAt(fullHome, HomeFeature.SIGN_PDF, targetIndex = 2, maxItems = 2))
+        val empty = emptyList<HomeFeature>()
+        assertSame(empty, replaceHomeFeatureAt(empty, HomeFeature.SIGN_PDF, targetIndex = 0))
+    }
+
+    @Test
     fun defaultProtectedAndSignedPdfNames_sanitizeStripPdfSuffixTruncateAndFallback() {
         val ts = "20261205_093000"
 
