@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="shortcut_scan"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_scan"
+        android:shortcutShortLabel="@string/shortcut_scan_short"
+        android:shortcutLongLabel="@string/shortcut_scan_long">
+        <intent
+            android:action="com.local.lokascan.action.SHORTCUT_SCAN"
+            android:targetPackage="com.phantek.gemini.alhena"
+            android:targetClass="com.local.lokascan.MainActivity" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="shortcut_id_card"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_id_card"
+        android:shortcutShortLabel="@string/shortcut_id_card_short"
+        android:shortcutLongLabel="@string/shortcut_id_card_long">
+        <intent
+            android:action="com.local.lokascan.action.SHORTCUT_ID_CARD"
+            android:targetPackage="com.phantek.gemini.alhena"
+            android:targetClass="com.local.lokascan.MainActivity" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="shortcut_extract_text"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_extract_text"
+        android:shortcutShortLabel="@string/shortcut_extract_text_short"
+        android:shortcutLongLabel="@string/shortcut_extract_text_long">
+        <intent
+            android:action="com.local.lokascan.action.SHORTCUT_EXTRACT_TEXT"
+            android:targetPackage="com.phantek.gemini.alhena"
+            android:targetClass="com.local.lokascan.MainActivity" />
+    </shortcut>
+</shortcuts>

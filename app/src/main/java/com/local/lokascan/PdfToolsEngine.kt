@@ -12,6 +12,7 @@ import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.cos.COSBase
 import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
+import com.tom_roush.pdfbox.multipdf.PDFMergerUtility
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.PDResources
@@ -103,6 +104,43 @@ fun defaultProtectedPdfName(originalName: String, timestamp: String): String =
 fun defaultSignedPdfName(originalName: String, timestamp: String): String =
     buildSuffixedPdfName(originalName, timestamp, "_signed")
 
+fun defaultUnlockedPdfName(originalName: String, timestamp: String): String =
+    buildSuffixedPdfName(originalName, timestamp, "_unlocked")
+
+fun defaultSplitPdfName(originalName: String, timestamp: String): String =
+    buildSuffixedPdfName(originalName, timestamp, "_split")
+
+/**
+ * Parses 1-based page ranges such as "1-3, 5, 8-10" into deduplicated 0-based page indices.
+ * Returns null if syntax is invalid, empty, reversed, or out of [1..totalPages].
+ */
+fun parsePageRanges(raw: String, totalPages: Int): List<Int>? {
+    if (totalPages <= 0) return null
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return null
+    val tokens = trimmed.split(",")
+    val result = LinkedHashSet<Int>()
+    for (token in tokens) {
+        val part = token.trim()
+        if (part.isEmpty()) return null
+        val dashIdx = part.indexOf('-')
+        if (dashIdx < 0) {
+            val pageNum = part.toIntOrNull() ?: return null
+            if (pageNum !in 1..totalPages) return null
+            result.add(pageNum - 1)
+        } else {
+            if (part.indexOf('-', dashIdx + 1) >= 0) return null
+            val start = part.substring(0, dashIdx).trim().toIntOrNull() ?: return null
+            val end = part.substring(dashIdx + 1).trim().toIntOrNull() ?: return null
+            if (start < 1 || end > totalPages || start > end) return null
+            for (p in start..end) {
+                result.add(p - 1)
+            }
+        }
+    }
+    return result.takeIf { it.isNotEmpty() }?.toList()
+}
+
 fun calculateSignaturePdfRect(
     pageWidthPt: Float,
     pageHeightPt: Float,
@@ -145,6 +183,12 @@ fun calculateSignaturePdfRect(
 fun buildInitialPdfPageOperations(pageCount: Int): List<PdfPageOperation> =
     (0 until pageCount.coerceAtLeast(0)).map { PdfPageOperation(it) }
 
+fun isStaleCacheFile(
+    lastModifiedMillis: Long,
+    nowMillis: Long,
+    maxAgeMillis: Long,
+): Boolean = lastModifiedMillis > 0L && maxAgeMillis >= 0L && (nowMillis - lastModifiedMillis) > maxAgeMillis
+
 private fun buildSuffixedPdfName(
     originalName: String,
     timestamp: String,
@@ -166,7 +210,103 @@ private fun buildSuffixedPdfName(
 object PdfToolsEngine {
     private const val SHARED_IMPORTS_DIR_NAME = "shared_imports"
     private const val MAX_STAGED_IMPORTS = 20
+    private const val DEFAULT_STAGED_MAX_AGE_MILLIS = 24L * 60L * 60L * 1000L
+    private const val TEMP_PDF_MAX_AGE_MILLIS = 60L * 60L * 1000L
     private val stagedImportCounter = AtomicInteger(0)
+
+    fun cleanupStaleCache(
+        context: Context,
+        maxAgeMillis: Long = DEFAULT_STAGED_MAX_AGE_MILLIS,
+        nowMillis: Long = System.currentTimeMillis(),
+    ) {
+        val importDir = File(context.cacheDir, SHARED_IMPORTS_DIR_NAME)
+        if (importDir.isDirectory) {
+            importDir.listFiles()?.forEach { file ->
+                if (file.isFile && isStaleCacheFile(file.lastModified(), nowMillis, maxAgeMillis)) {
+                    runCatching { file.delete() }
+                }
+            }
+        }
+        context.cacheDir.listFiles()?.forEach { file ->
+            if (file.isFile &&
+                (file.name.startsWith("lokascan_pdf_render_") || file.name.startsWith("lokascan_merge_src_")) &&
+                file.name.endsWith(".pdf", ignoreCase = true) &&
+                isStaleCacheFile(file.lastModified(), nowMillis, TEMP_PDF_MAX_AGE_MILLIS)
+            ) {
+                runCatching { file.delete() }
+            }
+        }
+    }
+
+    fun computeAppCacheSizeBytes(
+        context: Context,
+        protectedPaths: Set<String> = emptySet(),
+    ): Long {
+        val dirs = listOfNotNull(context.cacheDir, context.externalCacheDir)
+            .distinctBy { runCatching { it.canonicalPath }.getOrDefault(it.absolutePath) }
+        var total = 0L
+        for (dir in dirs) {
+            total += computeDirectorySizeBytes(dir, protectedPaths)
+        }
+        return total
+    }
+
+    fun clearAppCache(
+        context: Context,
+        protectedPaths: Set<String> = emptySet(),
+    ): Long {
+        val dirs = listOfNotNull(context.cacheDir, context.externalCacheDir)
+            .distinctBy { runCatching { it.canonicalPath }.getOrDefault(it.absolutePath) }
+        var freedBytes = 0L
+        for (dir in dirs) {
+            freedBytes += clearDirectoryContents(dir, protectedPaths, deleteRoot = false)
+        }
+        return freedBytes
+    }
+
+    internal fun computeDirectorySizeBytes(
+        root: File,
+        protectedPaths: Set<String>,
+    ): Long {
+        if (!root.exists()) return 0L
+        if (root.isFile) {
+            val path = runCatching { root.canonicalPath }.getOrDefault(root.absolutePath)
+            return if (path in protectedPaths) 0L else root.length().coerceAtLeast(0L)
+        }
+        val children = root.listFiles() ?: return 0L
+        var total = 0L
+        for (child in children) {
+            total += computeDirectorySizeBytes(child, protectedPaths)
+        }
+        return total
+    }
+
+    internal fun clearDirectoryContents(
+        dir: File,
+        protectedPaths: Set<String>,
+        deleteRoot: Boolean,
+    ): Long {
+        if (!dir.exists() || !dir.isDirectory) return 0L
+        val children = dir.listFiles() ?: return 0L
+        var freedBytes = 0L
+        for (child in children) {
+            if (child.isDirectory) {
+                freedBytes += clearDirectoryContents(child, protectedPaths, deleteRoot = true)
+            } else if (child.isFile) {
+                val path = runCatching { child.canonicalPath }.getOrDefault(child.absolutePath)
+                if (path !in protectedPaths) {
+                    val size = child.length().coerceAtLeast(0L)
+                    if (runCatching { child.delete() }.getOrDefault(false)) {
+                        freedBytes += size
+                    }
+                }
+            }
+        }
+        if (deleteRoot && dir.listFiles()?.isEmpty() == true) {
+            runCatching { dir.delete() }
+        }
+        return freedBytes
+    }
 
     @Volatile
     private var initialized: Boolean = false
@@ -304,8 +444,8 @@ object PdfToolsEngine {
         }
         ensureInitialized(context)
 
-        val sourceDocs = ArrayList<PDDocument>(sourceUris.size)
-        val outDoc = PDDocument(MemoryUsageSetting.setupTempFileOnly())
+        val tempFiles = ArrayList<File>()
+        val merger = PDFMergerUtility()
         try {
             var totalPages = 0
             sourceUris.forEachIndexed { index, uri ->
@@ -314,17 +454,19 @@ object PdfToolsEngine {
                 }
                 onFileProgress(index + 1, sourceUris.size)
 
-                val srcDoc = loadDocumentWithByteCount(context, uri).first
-                sourceDocs.add(srcDoc)
-
-                val pageCount = srcDoc.numberOfPages
-                for (pageIndex in 0 until pageCount) {
-                    if (isCancelled()) {
-                        throw CancellationException("PDF merge cancelled")
+                val sourceFile = resolveSeekableSourceFile(context, uri, tempFiles)
+                val pageCount = try {
+                    PDDocument.load(sourceFile, MemoryUsageSetting.setupTempFileOnly()).use { doc ->
+                        doc.numberOfPages
                     }
-                    outDoc.importPage(srcDoc.getPage(pageIndex))
-                    totalPages++
+                } catch (e: InvalidPasswordException) {
+                    throw SecurityException("Password-protected PDF", e)
                 }
+                if (isCancelled()) {
+                    throw CancellationException("PDF merge cancelled")
+                }
+                totalPages += pageCount
+                merger.addSource(sourceFile)
             }
 
             if (totalPages <= 0) {
@@ -334,15 +476,47 @@ object PdfToolsEngine {
                 throw CancellationException("PDF merge cancelled")
             }
 
-            outDoc.save(outputStream)
+            val nonClosingOut = object : OutputStream() {
+                override fun write(b: Int) = outputStream.write(b)
+                override fun write(b: ByteArray, off: Int, len: Int) = outputStream.write(b, off, len)
+                override fun flush() = outputStream.flush()
+                override fun close() = outputStream.flush()
+            }
+            merger.destinationStream = nonClosingOut
+            try {
+                merger.mergeDocuments(MemoryUsageSetting.setupTempFileOnly())
+            } catch (e: InvalidPasswordException) {
+                throw SecurityException("Password-protected PDF", e)
+            }
             outputStream.flush()
             return totalPages
         } finally {
-            runCatching { outDoc.close() }
-            for (srcDoc in sourceDocs) {
-                runCatching { srcDoc.close() }
+            for (tempFile in tempFiles) {
+                runCatching { tempFile.delete() }
             }
         }
+    }
+
+    private fun resolveSeekableSourceFile(
+        context: Context,
+        uri: Uri,
+        tempFiles: MutableList<File>,
+    ): File {
+        if (uri.scheme == "file") {
+            val directFile = uri.path?.let(::File)?.takeIf { it.isFile }
+            if (directFile != null) return directFile
+        }
+        val tempFile = File.createTempFile("lokascan_merge_src_", ".pdf", context.cacheDir)
+        tempFiles.add(tempFile)
+        val input = openPdfInputStream(context, uri)
+            ?: throw IOException(localizedError(context, R.string.error_pdf_unreadable))
+        input.use { src ->
+            tempFile.outputStream().use { dst ->
+                src.copyTo(dst)
+                dst.flush()
+            }
+        }
+        return tempFile
     }
 
     fun reorderPdfToStream(
@@ -562,6 +736,44 @@ object PdfToolsEngine {
                 throw CancellationException("PDF protection cancelled")
             }
 
+            doc.save(outputStream)
+            outputStream.flush()
+            return totalPages
+        } finally {
+            runCatching { doc.close() }
+        }
+    }
+
+    fun unlockPdfToStream(
+        context: Context,
+        sourceUri: Uri,
+        password: String,
+        outputStream: OutputStream,
+        language: AppLanguage = AppLanguage.ID,
+        isCancelled: () -> Boolean = { false },
+    ): Int {
+        ensureInitialized(context)
+        if (isCancelled()) {
+            throw CancellationException("PDF unlock cancelled")
+        }
+        val input = openPdfInputStream(context, sourceUri)
+            ?: throw IOException(localizedError(context, R.string.error_pdf_unreadable, language = language))
+        val doc = try {
+            input.use { stream ->
+                PDDocument.load(stream, password, MemoryUsageSetting.setupTempFileOnly())
+            }
+        } catch (e: InvalidPasswordException) {
+            throw SecurityException("Incorrect PDF password", e)
+        }
+        try {
+            if (isCancelled()) {
+                throw CancellationException("PDF unlock cancelled")
+            }
+            val totalPages = doc.numberOfPages
+            if (totalPages <= 0) {
+                throw IOException(localizedError(context, R.string.error_pdf_empty_pages, language = language))
+            }
+            doc.isAllSecurityToBeRemoved = true
             doc.save(outputStream)
             outputStream.flush()
             return totalPages

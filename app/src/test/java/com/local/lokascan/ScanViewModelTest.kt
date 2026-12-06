@@ -294,6 +294,47 @@ class ScanViewModelTest {
             DEFAULT_SAVE_LOCATION_LABEL,
             PdfSaveLocation.CustomFolder("content://tree", "   ").displayLabel(),
         )
+        assertEquals(
+            DEFAULT_IMAGE_SAVE_LOCATION_LABEL,
+            ImageSaveLocation.DefaultPictures.displayLabel(),
+        )
+        assertEquals(
+            "Pictures/ScanKTP",
+            ImageSaveLocation.CustomFolder("content://tree", "Pictures/ScanKTP").displayLabel(),
+        )
+        assertEquals(
+            DEFAULT_IMAGE_SAVE_LOCATION_LABEL,
+            ImageSaveLocation.CustomFolder("content://tree", "   ").displayLabel(),
+        )
+    }
+
+    @Test
+    fun cacheDirectoryHelpers_computeAndClearWhileKeepingProtectedFiles() {
+        val tempRoot = java.nio.file.Files.createTempDirectory("lokascan_cache_test_").toFile()
+        try {
+            val subDir = java.io.File(tempRoot, "shared_imports").apply { mkdirs() }
+            val protectedFile = java.io.File(subDir, "active_page.jpg").apply {
+                writeBytes(ByteArray(300))
+            }
+            val staleFile = java.io.File(subDir, "old_import.pdf").apply {
+                writeBytes(ByteArray(700))
+            }
+            val tempPdf = java.io.File(tempRoot, "lokascan_pdf_render_1.pdf").apply {
+                writeBytes(ByteArray(500))
+            }
+            val protectedPaths = setOf(protectedFile.canonicalPath)
+
+            assertEquals(1200L, PdfToolsEngine.computeDirectorySizeBytes(tempRoot, protectedPaths))
+
+            val freed = PdfToolsEngine.clearDirectoryContents(tempRoot, protectedPaths, deleteRoot = false)
+            assertEquals(1200L, freed)
+            assertTrue(protectedFile.exists())
+            assertFalse(staleFile.exists())
+            assertFalse(tempPdf.exists())
+            assertEquals(0L, PdfToolsEngine.computeDirectorySizeBytes(tempRoot, protectedPaths))
+        } finally {
+            tempRoot.deleteRecursively()
+        }
     }
 
     @Test
@@ -1020,13 +1061,17 @@ class ScanViewModelTest {
 
     @Test
     fun homeFeatures_encodeDecodeAddRemoveAndMove() {
-        assertEquals(10, HomeFeature.entries.size)
+        assertEquals(12, HomeFeature.entries.size)
         assertEquals(MAX_HOME_FEATURES, DEFAULT_HOME_FEATURES.size)
         assertEquals(8, DEFAULT_HOME_FEATURES.size)
         assertFalse(HomeFeature.PROTECT_PDF in DEFAULT_HOME_FEATURES)
         assertFalse(HomeFeature.SIGN_PDF in DEFAULT_HOME_FEATURES)
+        assertFalse(HomeFeature.UNLOCK_PDF in DEFAULT_HOME_FEATURES)
+        assertFalse(HomeFeature.SPLIT_PDF in DEFAULT_HOME_FEATURES)
         assertEquals(HomeFeature.PROTECT_PDF, HomeFeature.fromKey("protect_pdf"))
         assertEquals(HomeFeature.SIGN_PDF, HomeFeature.fromKey(" SIGN_PDF "))
+        assertEquals(HomeFeature.UNLOCK_PDF, HomeFeature.fromKey("unlock_pdf"))
+        assertEquals(HomeFeature.SPLIT_PDF, HomeFeature.fromKey("split_pdf"))
 
         assertEquals(DEFAULT_HOME_FEATURES, decodeHomeFeatures(null))
         assertEquals(DEFAULT_HOME_FEATURES, decodeHomeFeatures("   "))
@@ -1066,6 +1111,28 @@ class ScanViewModelTest {
         assertEquals(
             listOf(HomeFeature.COMPRESS_PDF, HomeFeature.SIGN_PDF, HomeFeature.PDF_TO_WORD),
             removed,
+        )
+
+        val reordered = reorderHomeFeature(removed, fromIndex = 2, toIndex = 0)
+        assertEquals(
+            listOf(HomeFeature.PDF_TO_WORD, HomeFeature.COMPRESS_PDF, HomeFeature.SIGN_PDF),
+            reordered,
+        )
+        assertSame(reordered, reorderHomeFeature(reordered, fromIndex = 1, toIndex = 1))
+
+        val insertedAtMiddle = insertHomeFeatureAt(reordered, HomeFeature.ID_CARD, targetIndex = 1)
+        assertEquals(
+            listOf(
+                HomeFeature.PDF_TO_WORD,
+                HomeFeature.ID_CARD,
+                HomeFeature.COMPRESS_PDF,
+                HomeFeature.SIGN_PDF,
+            ),
+            insertedAtMiddle,
+        )
+        assertSame(
+            insertedAtMiddle,
+            insertHomeFeatureAt(insertedAtMiddle, HomeFeature.WATERMARK, targetIndex = 0, maxItems = insertedAtMiddle.size),
         )
     }
 
@@ -1181,5 +1248,127 @@ class ScanViewModelTest {
         )
         assertEquals(BusyTaskKind.NONE, cancellingSign.busyTaskKind)
         assertFalse(cancellingSign.isSavingPdf)
+    }
+
+    @Test
+    fun filterRecentExports_matchesFilenameOrLocationCaseInsensitively() {
+        val items = listOf(
+            RecentExport(
+                uri = "content://docs/1",
+                fileName = "Invoice_Nov_2026.pdf",
+                locationLabel = "Documents/LokaScan",
+                pageCount = 2,
+                savedAtMillis = 1000L,
+            ),
+            RecentExport(
+                uri = "content://docs/2",
+                fileName = "Notulen_Rapat.docx",
+                locationLabel = "Documents/Kantor",
+                pageCount = 4,
+                savedAtMillis = 2000L,
+                mimeType = MIME_DOCX,
+            ),
+        )
+
+        assertEquals(items, filterRecentExports(items, ""))
+        assertEquals(items, filterRecentExports(items, "   "))
+        assertEquals(listOf(items[0]), filterRecentExports(items, "invoice"))
+        assertEquals(listOf(items[1]), filterRecentExports(items, "KANTOR"))
+        assertEquals(listOf(items[1]), filterRecentExports(items, ".docx"))
+        assertTrue(filterRecentExports(items, "tidak_ada").isEmpty())
+    }
+
+    @Test
+    fun isStaleCacheFile_checksAgeBoundarySafely() {
+        val now = 100_000L
+        val maxAge = 10_000L
+        assertFalse(isStaleCacheFile(lastModifiedMillis = 0L, nowMillis = now, maxAgeMillis = maxAge))
+        assertFalse(isStaleCacheFile(lastModifiedMillis = now - maxAge, nowMillis = now, maxAgeMillis = maxAge))
+        assertFalse(isStaleCacheFile(lastModifiedMillis = now - 5_000L, nowMillis = now, maxAgeMillis = maxAge))
+        assertTrue(isStaleCacheFile(lastModifiedMillis = now - maxAge - 1L, nowMillis = now, maxAgeMillis = maxAge))
+        assertFalse(isStaleCacheFile(lastModifiedMillis = now + 5_000L, nowMillis = now, maxAgeMillis = maxAge))
+    }
+
+    @Test
+    fun parsePageRanges_parsesValidDeduplicatesAndRejectsInvalid() {
+        assertEquals(listOf(0, 1, 2, 4, 7, 8, 9), parsePageRanges("1-3, 5, 8-10", 12))
+        assertEquals(listOf(2, 0, 1), parsePageRanges("3, 1-3", 5))
+        assertEquals(listOf(0), parsePageRanges(" 1 ", 1))
+
+        assertNull(parsePageRanges("", 5))
+        assertNull(parsePageRanges("   ", 5))
+        assertNull(parsePageRanges("0", 5))
+        assertNull(parsePageRanges("6", 5))
+        assertNull(parsePageRanges("4-2", 5))
+        assertNull(parsePageRanges("1-2-3", 5))
+        assertNull(parsePageRanges("1,,3", 5))
+        assertNull(parsePageRanges("abc", 5))
+        assertNull(parsePageRanges("1", 0))
+    }
+
+    @Test
+    fun v160Helpers_paperDimensionsUnlockSplitNamesInkAndCopyGuard() {
+        assertEquals(
+            "Slip_Gaji_unlocked",
+            defaultUnlockedPdfName("Slip_Gaji.pdf", "20261206_100000"),
+        )
+        assertEquals(
+            "Laporan_split",
+            defaultSplitPdfName("Laporan.PDF", "20261206_100000"),
+        )
+        assertEquals(SignatureInkColor.BLACK, SignatureInkColor.fromKey(null))
+        assertEquals(SignatureInkColor.BLUE, SignatureInkColor.fromKey("BLUE"))
+
+        val (a4W, a4H) = PageImageProcessor.resolvePaperDimensions(
+            paperSize = PdfPaperSize.A4,
+            quality = PdfQuality.STANDARD,
+            bitmapWidth = 1000,
+            bitmapHeight = 1400,
+        )
+        assertEquals(PdfQuality.STANDARD.shortSidePx, a4W)
+        assertEquals(PdfQuality.STANDARD.longSidePx, a4H)
+
+        val (f4W, f4H) = PageImageProcessor.resolvePaperDimensions(
+            paperSize = PdfPaperSize.F4,
+            quality = PdfQuality.STANDARD,
+            bitmapWidth = 1000,
+            bitmapHeight = 1400,
+        )
+        assertEquals(PdfQuality.STANDARD.shortSidePx, f4W)
+        assertTrue(f4H > a4H)
+
+        val (fitW, fitH) = PageImageProcessor.resolvePaperDimensions(
+            paperSize = PdfPaperSize.FIT_IMAGE,
+            quality = PdfQuality.STANDARD,
+            bitmapWidth = 910,
+            bitmapHeight = 620,
+        )
+        assertEquals(910, fitW)
+        assertEquals(620, fitH)
+
+        assertFalse(
+            shouldCopySourcePdf(
+                hasPages = true,
+                hasSourcePdf = true,
+                quality = PdfQuality.STANDARD,
+                hasEdits = false,
+                layoutMode = PdfLayoutMode.STANDARD,
+                watermarkText = "",
+                paperSize = PdfPaperSize.F4,
+                searchablePdf = false,
+            ),
+        )
+        assertFalse(
+            shouldCopySourcePdf(
+                hasPages = true,
+                hasSourcePdf = true,
+                quality = PdfQuality.STANDARD,
+                hasEdits = false,
+                layoutMode = PdfLayoutMode.STANDARD,
+                watermarkText = "",
+                paperSize = PdfPaperSize.A4,
+                searchablePdf = true,
+            ),
+        )
     }
 }

@@ -25,6 +25,7 @@ import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
 
 enum class PdfQuality(
     val shortSidePx: Int,
@@ -39,6 +40,12 @@ enum class PdfQuality(
 enum class PdfLayoutMode {
     STANDARD,
     ID_CARD,
+}
+
+enum class PdfPaperSize {
+    A4,
+    F4,
+    FIT_IMAGE,
 }
 
 object PageImageProcessor {
@@ -347,6 +354,75 @@ object PageImageProcessor {
         }
     }
 
+    fun resolvePaperDimensions(
+        paperSize: PdfPaperSize,
+        quality: PdfQuality,
+        bitmapWidth: Int,
+        bitmapHeight: Int,
+        layoutMode: PdfLayoutMode = PdfLayoutMode.STANDARD,
+    ): Pair<Int, Int> {
+        val safeW = bitmapWidth.coerceAtLeast(1)
+        val safeH = bitmapHeight.coerceAtLeast(1)
+        val f4LongSidePx = (quality.shortSidePx * 330f / 215f).roundToInt()
+
+        if (layoutMode == PdfLayoutMode.ID_CARD) {
+            return when (paperSize) {
+                PdfPaperSize.F4 -> quality.shortSidePx to f4LongSidePx
+                PdfPaperSize.A4,
+                PdfPaperSize.FIT_IMAGE,
+                -> quality.shortSidePx to quality.longSidePx
+            }
+        }
+
+        val isLandscape = safeW > safeH
+        return when (paperSize) {
+            PdfPaperSize.A4 -> if (isLandscape) {
+                quality.longSidePx to quality.shortSidePx
+            } else {
+                quality.shortSidePx to quality.longSidePx
+            }
+            PdfPaperSize.F4 -> if (isLandscape) {
+                f4LongSidePx to quality.shortSidePx
+            } else {
+                quality.shortSidePx to f4LongSidePx
+            }
+            PdfPaperSize.FIT_IMAGE -> safeW to safeH
+        }
+    }
+
+    private fun drawSearchableTextLayer(
+        canvas: Canvas,
+        lines: List<OcrTextLine>,
+        srcWidth: Int,
+        srcHeight: Int,
+        dstRect: Rect,
+    ) {
+        if (lines.isEmpty() || srcWidth <= 0 || srcHeight <= 0 || dstRect.width() <= 0 || dstRect.height() <= 0) {
+            return
+        }
+        val scaleX = dstRect.width().toFloat() / srcWidth.toFloat()
+        val scaleY = dstRect.height().toFloat() / srcHeight.toFloat()
+        // Alpha = 1 (0.4%) ensures Skia emits PDF text operators while remaining invisible behind the page bitmap.
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(1, 0, 0, 0)
+            style = Paint.Style.FILL
+        }
+        for (line in lines) {
+            val boxW = (line.right - line.left) * scaleX
+            val boxH = (line.bottom - line.top) * scaleY
+            if (boxW <= 1f || boxH <= 1f) continue
+            textPaint.textScaleX = 1f
+            textPaint.textSize = (boxH * 0.85f).coerceIn(4f, 240f)
+            val measured = textPaint.measureText(line.text)
+            if (measured > 1f) {
+                textPaint.textScaleX = (boxW / measured).coerceIn(0.4f, 2.5f)
+            }
+            val x = dstRect.left + line.left * scaleX
+            val baselineY = dstRect.top + line.bottom * scaleY - boxH * 0.15f
+            canvas.drawText(line.text, x, baselineY, textPaint)
+        }
+    }
+
     fun writePdfToStream(
         context: Context,
         pages: List<ScannedPage>,
@@ -357,6 +433,8 @@ object PageImageProcessor {
         isCancelled: () -> Boolean = { false },
         layoutMode: PdfLayoutMode = PdfLayoutMode.STANDARD,
         watermarkText: String = "",
+        paperSize: PdfPaperSize = PdfPaperSize.A4,
+        searchablePdf: Boolean = false,
     ) {
         if (pages.isEmpty()) {
             throw IOException(localizedError(context, language, R.string.error_no_pages_for_pdf))
@@ -380,7 +458,7 @@ object PageImageProcessor {
                             rotationDegrees = page.rotationDegrees,
                             filter = page.filter,
                             maxDimensionPx = quality.longSidePx,
-                            preferRgb565 = quality.preferRgb565,
+                            preferRgb565 = quality.preferRgb565 && !searchablePdf,
                         ) ?: throw IOException(
                             localizedError(
                                 context,
@@ -395,9 +473,24 @@ object PageImageProcessor {
                                 throw CancellationException("PDF export cancelled")
                             }
 
-                            val isLandscape = bitmap.width > bitmap.height
-                            val pageWidth = if (isLandscape) quality.longSidePx else quality.shortSidePx
-                            val pageHeight = if (isLandscape) quality.shortSidePx else quality.longSidePx
+                            val ocrLines = if (searchablePdf) {
+                                runBlocking {
+                                    runCatching { OcrEngine.extractBitmapLines(bitmap) }.getOrDefault(emptyList())
+                                }
+                            } else {
+                                emptyList()
+                            }
+                            if (isCancelled()) {
+                                throw CancellationException("PDF export cancelled")
+                            }
+
+                            val (pageWidth, pageHeight) = resolvePaperDimensions(
+                                paperSize = paperSize,
+                                quality = quality,
+                                bitmapWidth = bitmap.width,
+                                bitmapHeight = bitmap.height,
+                                layoutMode = PdfLayoutMode.STANDARD,
+                            )
 
                             val pageInfo = PdfDocument.PageInfo.Builder(
                                 pageWidth,
@@ -407,14 +500,24 @@ object PageImageProcessor {
                             val pdfPage = pdfDocument.startPage(pageInfo)
                             pdfPage.canvas.drawColor(Color.WHITE)
 
+                            val effectiveMargin = if (paperSize == PdfPaperSize.FIT_IMAGE) 0 else quality.marginPx
                             val fit = calculateFitRect(
                                 srcWidth = bitmap.width,
                                 srcHeight = bitmap.height,
                                 dstWidth = pageWidth,
                                 dstHeight = pageHeight,
-                                margin = quality.marginPx,
+                                margin = effectiveMargin,
                             )
                             val dstRect = Rect(fit[0], fit[1], fit[2], fit[3])
+                            if (ocrLines.isNotEmpty()) {
+                                drawSearchableTextLayer(
+                                    canvas = pdfPage.canvas,
+                                    lines = ocrLines,
+                                    srcWidth = bitmap.width,
+                                    srcHeight = bitmap.height,
+                                    dstRect = dstRect,
+                                )
+                            }
                             pdfPage.canvas.drawBitmap(bitmap, null, dstRect, drawPaint)
                             if (cleanWatermark.isNotEmpty()) {
                                 drawWatermarkOnCanvas(
@@ -434,8 +537,13 @@ object PageImageProcessor {
                 }
 
                 PdfLayoutMode.ID_CARD -> {
-                    val pageWidth = quality.shortSidePx
-                    val pageHeight = quality.longSidePx
+                    val (pageWidth, pageHeight) = resolvePaperDimensions(
+                        paperSize = paperSize,
+                        quality = quality,
+                        bitmapWidth = quality.shortSidePx,
+                        bitmapHeight = quality.longSidePx,
+                        layoutMode = PdfLayoutMode.ID_CARD,
+                    )
                     val gapPx = (quality.marginPx * 1.5f).roundToInt().coerceAtLeast(24)
                     val (topSlot, bottomSlot) = calculateIdCardSlotRects(
                         pageWidth = pageWidth,
@@ -449,6 +557,7 @@ object PageImageProcessor {
                     var inputPageIndex = 0
                     pages.chunked(2).forEachIndexed { sheetIndex, chunk ->
                         val decodedBitmaps = ArrayList<Bitmap>(chunk.size)
+                        val decodedOcrLines = ArrayList<List<OcrTextLine>>(chunk.size)
                         try {
                             for (page in chunk) {
                                 if (isCancelled()) {
@@ -462,7 +571,7 @@ object PageImageProcessor {
                                     rotationDegrees = page.rotationDegrees,
                                     filter = page.filter,
                                     maxDimensionPx = slotMaxDim,
-                                    preferRgb565 = quality.preferRgb565,
+                                    preferRgb565 = quality.preferRgb565 && !searchablePdf,
                                 ) ?: throw IOException(
                                     localizedError(
                                         context,
@@ -472,6 +581,14 @@ object PageImageProcessor {
                                     ),
                                 )
                                 decodedBitmaps.add(bitmap)
+                                val lines = if (searchablePdf) {
+                                    runBlocking {
+                                        runCatching { OcrEngine.extractBitmapLines(bitmap) }.getOrDefault(emptyList())
+                                    }
+                                } else {
+                                    emptyList()
+                                }
+                                decodedOcrLines.add(lines)
                                 inputPageIndex++
                             }
 
@@ -504,6 +621,16 @@ object PageImageProcessor {
                                     slot[0] + fit[2],
                                     slot[1] + fit[3],
                                 )
+                                val lines = decodedOcrLines.getOrElse(slotIndex) { emptyList() }
+                                if (lines.isNotEmpty()) {
+                                    drawSearchableTextLayer(
+                                        canvas = pdfPage.canvas,
+                                        lines = lines,
+                                        srcWidth = bitmap.width,
+                                        srcHeight = bitmap.height,
+                                        dstRect = dstRect,
+                                    )
+                                }
                                 pdfPage.canvas.drawBitmap(bitmap, null, dstRect, drawPaint)
                             }
 

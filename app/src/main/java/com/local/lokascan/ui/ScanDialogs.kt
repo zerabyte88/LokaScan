@@ -1,9 +1,16 @@
 package com.local.lokascan.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -12,12 +19,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,14 +46,19 @@ import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,8 +77,10 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -70,14 +88,20 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.local.lokascan.CompressPdfTarget
 import com.local.lokascan.HomeFeature
 import com.local.lokascan.PdfCompressionLevel
 import com.local.lokascan.PdfLayoutMode
+import com.local.lokascan.PdfPaperSize
 import com.local.lokascan.PdfQuality
 import com.local.lokascan.R
+import com.local.lokascan.SignatureInkColor
+import com.local.lokascan.SplitPdfTarget
 import com.local.lokascan.formatFileSizeBytes
+import com.local.lokascan.parsePageRanges
+import com.local.lokascan.ui.theme.LokaScanEasing
 import com.local.lokascan.ui.theme.LokaTheme
 import com.local.lokascan.ui.theme.withTabularFigures
 import java.time.LocalDate
@@ -172,6 +196,65 @@ fun WorkspaceActionConfirmDialog(
     )
 }
 
+@Composable
+fun ClearRecentsConfirmDialog(
+    count: Int,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(20.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        title = {
+            Text(
+                text = stringResource(R.string.confirm_clear_recents_title),
+                style = MaterialTheme.typography.titleLarge,
+            )
+        },
+        text = {
+            Text(
+                text = pluralStringResource(
+                    R.plurals.confirm_clear_recents_message_plural,
+                    count.coerceAtLeast(1),
+                    count.coerceAtLeast(1),
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.action_cancel),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                shape = MaterialTheme.shapes.medium,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError,
+                ),
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.action_clear_recent),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        },
+    )
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WatermarkInputSection(
@@ -179,6 +262,8 @@ fun WatermarkInputSection(
     onWatermarkTextChange: (String) -> Unit,
     modifier: Modifier = Modifier,
     labelText: String = stringResource(R.string.save_dialog_watermark_section),
+    showFieldLabel: Boolean = true,
+    fieldContainerColor: Color = MaterialTheme.colorScheme.background,
 ) {
     val lokaColors = LokaTheme.colors
     val todayDate = remember { LocalDate.now().format(WATERMARK_DATE_FORMATTER) }
@@ -200,7 +285,11 @@ fun WatermarkInputSection(
             onValueChange = { next ->
                 onWatermarkTextChange(next.replace('\n', ' ').replace('\r', ' ').take(MAX_WATERMARK_LENGTH))
             },
-            label = { Text(text = labelText) },
+            label = if (showFieldLabel) {
+                { Text(text = labelText) }
+            } else {
+                null
+            },
             placeholder = {
                 Text(
                     text = stringResource(R.string.save_dialog_watermark_placeholder),
@@ -226,8 +315,8 @@ fun WatermarkInputSection(
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = MaterialTheme.colorScheme.primary,
                 unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-                focusedContainerColor = MaterialTheme.colorScheme.background,
-                unfocusedContainerColor = MaterialTheme.colorScheme.background,
+                focusedContainerColor = fieldContainerColor,
+                unfocusedContainerColor = fieldContainerColor,
             ),
             modifier = Modifier.fillMaxWidth(),
         )
@@ -278,6 +367,117 @@ fun WatermarkInputSection(
     }
 }
 
+private data class SaveSegmentedOption<T>(
+    val value: T,
+    val label: String,
+)
+
+@Composable
+private fun <T> SaveSettingSegmentedRow(
+    label: String,
+    options: List<SaveSegmentedOption<T>>,
+    selectedValue: T,
+    onSelect: (T) -> Unit,
+    trackWidth: Dp = 196.dp,
+) {
+    val lokaColors = LokaTheme.colors
+    val stackVertically = LocalDensity.current.fontScale > 1.25f
+
+    val segmentedTrack: @Composable (Modifier) -> Unit = { trackModifier ->
+        Surface(
+            shape = MaterialTheme.shapes.medium,
+            color = lokaColors.raised,
+            border = BorderStroke(1.dp, lokaColors.hairline),
+            modifier = trackModifier,
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                options.forEach { option ->
+                    val isSelected = option.value == selectedValue
+                    Surface(
+                        onClick = { onSelect(option.value) },
+                        shape = MaterialTheme.shapes.small,
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            Color.Transparent
+                        },
+                        border = if (isSelected) {
+                            BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+                        } else {
+                            null
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 36.dp)
+                            .semantics { selected = isSelected },
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = option.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (stackVertically) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            segmentedTrack(Modifier.fillMaxWidth())
+        }
+    } else {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 52.dp)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            segmentedTrack(Modifier.width(trackWidth))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SavePdfDialog(
     initialFileName: String,
@@ -285,9 +485,10 @@ fun SavePdfDialog(
     pageCount: Int,
     initialLayoutMode: PdfLayoutMode = PdfLayoutMode.STANDARD,
     onDismiss: () -> Unit,
-    onConfirm: (String, PdfQuality, PdfLayoutMode, String) -> Unit,
+    onConfirm: (String, PdfQuality, PdfLayoutMode, String, PdfPaperSize, Boolean) -> Unit,
 ) {
     val lokaColors = LokaTheme.colors
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val defaultStem = remember(initialFileName) {
         if (initialFileName.endsWith(".pdf", ignoreCase = true)) {
             initialFileName.dropLast(4)
@@ -305,23 +506,105 @@ fun SavePdfDialog(
     val selectedLayout = remember(selectedLayoutName) {
         PdfLayoutMode.entries.firstOrNull { it.name == selectedLayoutName } ?: PdfLayoutMode.STANDARD
     }
+    var selectedPaperSizeName by rememberSaveable { mutableStateOf(PdfPaperSize.A4.name) }
+    val selectedPaperSize = remember(selectedPaperSizeName) {
+        PdfPaperSize.entries.firstOrNull { it.name == selectedPaperSizeName } ?: PdfPaperSize.A4
+    }
+    var searchablePdf by rememberSaveable { mutableStateOf(false) }
     var watermarkInput by rememberSaveable { mutableStateOf("") }
+    var watermarkExpanded by rememberSaveable { mutableStateOf(false) }
 
-    AlertDialog(
+    val qualityOptions = listOf(
+        SaveSegmentedOption(PdfQuality.STANDARD, stringResource(R.string.pdf_quality_standard_title)),
+        SaveSegmentedOption(PdfQuality.COMPACT, stringResource(R.string.pdf_quality_compact_title)),
+    )
+    val layoutOptions = listOf(
+        SaveSegmentedOption(PdfLayoutMode.STANDARD, stringResource(R.string.pdf_layout_standard_title)),
+        SaveSegmentedOption(PdfLayoutMode.ID_CARD, stringResource(R.string.pdf_layout_id_card_short)),
+    )
+    val paperOptions = if (showLayoutSection && selectedLayout == PdfLayoutMode.ID_CARD) {
+        listOf(
+            SaveSegmentedOption(PdfPaperSize.A4, stringResource(R.string.paper_size_a4)),
+            SaveSegmentedOption(PdfPaperSize.F4, stringResource(R.string.paper_size_f4_short)),
+        )
+    } else {
+        listOf(
+            SaveSegmentedOption(PdfPaperSize.A4, stringResource(R.string.paper_size_a4)),
+            SaveSegmentedOption(PdfPaperSize.F4, stringResource(R.string.paper_size_f4_short)),
+            SaveSegmentedOption(PdfPaperSize.FIT_IMAGE, stringResource(R.string.paper_size_fit_short)),
+        )
+    }
+    val effectivePaperSelection = if (paperOptions.any { it.value == selectedPaperSize }) {
+        selectedPaperSize
+    } else {
+        PdfPaperSize.A4
+    }
+    val trimmedWatermark = watermarkInput.trim()
+
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(20.dp),
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         containerColor = MaterialTheme.colorScheme.surface,
-        titleContentColor = MaterialTheme.colorScheme.onSurface,
-        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        title = {
-            Text(
-                text = stringResource(R.string.save_dialog_title),
-                style = MaterialTheme.typography.titleLarge,
-            )
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        tonalElevation = 0.dp,
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp, bottom = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 32.dp, height = 4.dp)
+                        .clip(CircleShape)
+                        .background(lokaColors.muted.copy(alpha = 0.35f)),
+                )
+            }
         },
-        text = {
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 20.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.save_dialog_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = stringResource(R.string.action_close),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
             Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Column(
@@ -339,6 +622,7 @@ fun SavePdfDialog(
                             )
                         },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         shape = MaterialTheme.shapes.medium,
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = MaterialTheme.colorScheme.primary,
@@ -348,78 +632,219 @@ fun SavePdfDialog(
                         ),
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Text(
-                        text = stringResource(R.string.save_dialog_helper, saveLocationLabel),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = lokaColors.muted,
-                    )
-                }
-
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.save_dialog_quality_section),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = lokaColors.muted,
-                    )
-                    DialogOptionCard(
-                        title = stringResource(R.string.pdf_quality_standard_title),
-                        description = stringResource(R.string.pdf_quality_standard_desc),
-                        isSelected = selectedQuality == PdfQuality.STANDARD,
-                        onClick = { selectedQualityName = PdfQuality.STANDARD.name },
-                    )
-                    DialogOptionCard(
-                        title = stringResource(R.string.pdf_quality_compact_title),
-                        description = stringResource(R.string.pdf_quality_compact_desc),
-                        isSelected = selectedQuality == PdfQuality.COMPACT,
-                        onClick = { selectedQualityName = PdfQuality.COMPACT.name },
-                    )
-                }
-
-                if (showLayoutSection) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
+                        Icon(
+                            imageVector = Icons.Outlined.FolderOpen,
+                            contentDescription = null,
+                            tint = lokaColors.muted,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        val metaLabel = if (pageCount > 0) {
+                            val pagesText = pluralStringResource(
+                                R.plurals.page_count_plural,
+                                pageCount,
+                                pageCount.toString(),
+                            )
+                            stringResource(R.string.save_dialog_meta_with_pages, saveLocationLabel, pagesText)
+                        } else {
+                            saveLocationLabel
+                        }
                         Text(
-                            text = stringResource(R.string.save_dialog_layout_section),
-                            style = MaterialTheme.typography.labelMedium,
+                            text = metaLabel,
+                            style = MaterialTheme.typography.bodySmall.withTabularFigures(),
                             color = lokaColors.muted,
-                        )
-                        DialogOptionCard(
-                            title = stringResource(R.string.pdf_layout_standard_title),
-                            description = stringResource(R.string.pdf_layout_standard_desc),
-                            isSelected = selectedLayout == PdfLayoutMode.STANDARD,
-                            onClick = { selectedLayoutName = PdfLayoutMode.STANDARD.name },
-                        )
-                        DialogOptionCard(
-                            title = stringResource(R.string.pdf_layout_id_card_title),
-                            description = stringResource(R.string.pdf_layout_id_card_desc),
-                            isSelected = selectedLayout == PdfLayoutMode.ID_CARD,
-                            onClick = { selectedLayoutName = PdfLayoutMode.ID_CARD.name },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
 
-                WatermarkInputSection(
-                    watermarkText = watermarkInput,
-                    onWatermarkTextChange = { watermarkInput = it },
-                )
+                // Group 1: Format settings (Quality, Layout, Paper)
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.background,
+                    border = BorderStroke(1.dp, lokaColors.hairline),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        SaveSettingSegmentedRow(
+                            label = stringResource(R.string.save_dialog_quality_row_label),
+                            options = qualityOptions,
+                            selectedValue = selectedQuality,
+                            onSelect = { selectedQualityName = it.name },
+                            trackWidth = 188.dp,
+                        )
+
+                        if (showLayoutSection) {
+                            HorizontalDivider(thickness = 1.dp, color = lokaColors.hairline)
+                            SaveSettingSegmentedRow(
+                                label = stringResource(R.string.save_dialog_layout_row_label),
+                                options = layoutOptions,
+                                selectedValue = selectedLayout,
+                                onSelect = { selectedLayoutName = it.name },
+                                trackWidth = 188.dp,
+                            )
+                        }
+
+                        if (pageCount > 0) {
+                            HorizontalDivider(thickness = 1.dp, color = lokaColors.hairline)
+                            SaveSettingSegmentedRow(
+                                label = stringResource(R.string.save_dialog_paper_row_label),
+                                options = paperOptions,
+                                selectedValue = effectivePaperSelection,
+                                onSelect = { selectedPaperSizeName = it.name },
+                                trackWidth = 188.dp,
+                            )
+                        }
+                    }
+                }
+
+                // Group 2: Extra features (Text search OCR + Watermark)
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.background,
+                    border = BorderStroke(1.dp, lokaColors.hairline),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        if (pageCount > 0) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(role = Role.Switch) { searchablePdf = !searchablePdf }
+                                    .heightIn(min = 56.dp)
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.save_dialog_searchable_title),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.save_dialog_searchable_desc),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = lokaColors.muted,
+                                    )
+                                }
+                                Switch(
+                                    checked = searchablePdf,
+                                    onCheckedChange = { searchablePdf = it },
+                                )
+                            }
+                            HorizontalDivider(thickness = 1.dp, color = lokaColors.hairline)
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { watermarkExpanded = !watermarkExpanded }
+                                    .heightIn(min = 40.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.save_dialog_watermark_title),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = trimmedWatermark.ifEmpty {
+                                            stringResource(R.string.save_dialog_watermark_none)
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (trimmedWatermark.isNotEmpty()) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            lokaColors.muted
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+
+                                val highlightWatermarkPill = watermarkExpanded || trimmedWatermark.isNotEmpty()
+                                val watermarkActionLabel = when {
+                                    watermarkExpanded -> stringResource(R.string.action_done)
+                                    trimmedWatermark.isNotEmpty() -> stringResource(R.string.save_dialog_watermark_edit)
+                                    else -> stringResource(R.string.save_dialog_watermark_add)
+                                }
+                                Surface(
+                                    onClick = { watermarkExpanded = !watermarkExpanded },
+                                    shape = MaterialTheme.shapes.small,
+                                    color = if (highlightWatermarkPill) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        lokaColors.raised
+                                    },
+                                    border = BorderStroke(
+                                        width = 1.dp,
+                                        color = if (highlightWatermarkPill) {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                        } else {
+                                            lokaColors.hairline
+                                        },
+                                    ),
+                                    modifier = Modifier.heightIn(min = 36.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = watermarkActionLabel,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (highlightWatermarkPill) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+
+                            AnimatedVisibility(
+                                visible = watermarkExpanded,
+                                enter = expandVertically(
+                                    animationSpec = tween(durationMillis = 200, easing = LokaScanEasing),
+                                ) + fadeIn(animationSpec = tween(durationMillis = 160)),
+                                exit = shrinkVertically(
+                                    animationSpec = tween(durationMillis = 180, easing = LokaScanEasing),
+                                ) + fadeOut(animationSpec = tween(durationMillis = 140)),
+                            ) {
+                                WatermarkInputSection(
+                                    watermarkText = watermarkInput,
+                                    onWatermarkTextChange = { watermarkInput = it },
+                                    showFieldLabel = false,
+                                    fieldContainerColor = MaterialTheme.colorScheme.surface,
+                                    modifier = Modifier.padding(top = 12.dp),
+                                )
+                            }
+                        }
+                    }
+                }
             }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.heightIn(min = 48.dp),
-            ) {
-                Text(
-                    text = stringResource(R.string.action_cancel),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        },
-        confirmButton = {
+
+            Spacer(modifier = Modifier.height(16.dp))
+
             Button(
                 onClick = {
                     val trimmed = fileNameInput.trim().ifEmpty { defaultStem }
@@ -428,22 +853,38 @@ fun SavePdfDialog(
                     } else {
                         PdfLayoutMode.STANDARD
                     }
-                    onConfirm(trimmed, selectedQuality, effectiveLayout, watermarkInput.trim())
+                    val effectivePaperSize = if (effectiveLayout == PdfLayoutMode.ID_CARD &&
+                        selectedPaperSize == PdfPaperSize.FIT_IMAGE
+                    ) {
+                        PdfPaperSize.A4
+                    } else {
+                        selectedPaperSize
+                    }
+                    onConfirm(
+                        trimmed,
+                        selectedQuality,
+                        effectiveLayout,
+                        trimmedWatermark,
+                        effectivePaperSize,
+                        searchablePdf && pageCount > 0,
+                    )
                 },
                 shape = MaterialTheme.shapes.medium,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                 ),
-                modifier = Modifier.heightIn(min = 48.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp),
             ) {
                 Text(
-                    text = stringResource(R.string.action_save),
+                    text = stringResource(R.string.action_save_pdf),
                     style = MaterialTheme.typography.labelLarge,
                 )
             }
-        },
-    )
+        }
+    }
 }
 
 @Composable
@@ -1285,15 +1726,17 @@ fun ProtectPdfDialog(
 @Composable
 fun SignaturePadDialog(
     onDismiss: () -> Unit,
-    onSaveStrokes: (List<List<Pair<Float, Float>>>) -> Unit,
+    onSaveStrokes: (List<List<Pair<Float, Float>>>, SignatureInkColor) -> Unit,
 ) {
     val lokaColors = LokaTheme.colors
     var completedStrokes by remember { mutableStateOf<List<List<Pair<Float, Float>>>>(emptyList()) }
     var activeStroke by remember { mutableStateOf<List<Pair<Float, Float>>>(emptyList()) }
+    var selectedInkKey by rememberSaveable { mutableStateOf(SignatureInkColor.BLACK.key) }
+    val selectedInk = remember(selectedInkKey) { SignatureInkColor.fromKey(selectedInkKey) }
     var showEmptyError by remember { mutableStateOf(false) }
 
     val hasAnyStrokes = completedStrokes.isNotEmpty() || activeStroke.isNotEmpty()
-    val inkColor = Color(0xFF121826)
+    val inkColor = Color(selectedInk.argb)
     val guideLineColor = Color(0xFFE2E6EE)
 
     AlertDialog(
@@ -1317,6 +1760,67 @@ fun SignaturePadDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = lokaColors.muted,
                 )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.signature_ink_label),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = lokaColors.muted,
+                        modifier = Modifier.weight(1f),
+                    )
+                    listOf(
+                        SignatureInkColor.BLACK to R.string.signature_ink_black,
+                        SignatureInkColor.BLUE to R.string.signature_ink_blue,
+                    ).forEach { (inkOption, labelRes) ->
+                        val isInkSelected = selectedInk == inkOption
+                        Surface(
+                            onClick = { selectedInkKey = inkOption.key },
+                            shape = MaterialTheme.shapes.small,
+                            color = if (isInkSelected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                lokaColors.raised
+                            },
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (isInkSelected) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                } else {
+                                    lokaColors.hairline
+                                },
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 36.dp)
+                                .semantics { selected = isInkSelected },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(12.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(inkOption.argb)),
+                                )
+                                Text(
+                                    text = stringResource(labelRes),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (isInkSelected) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
 
                 Surface(
                     shape = RoundedCornerShape(12.dp),
@@ -1497,7 +2001,7 @@ fun SignaturePadDialog(
                     if (allStrokes.isEmpty()) {
                         showEmptyError = true
                     } else {
-                        onSaveStrokes(allStrokes)
+                        onSaveStrokes(allStrokes, selectedInk)
                     }
                 },
                 shape = MaterialTheme.shapes.medium,
@@ -1517,6 +2021,328 @@ fun SignaturePadDialog(
 }
 
 @Composable
+fun UnlockPdfDialog(
+    initialFileName: String,
+    saveLocationLabel: String,
+    onDismiss: () -> Unit,
+    onConfirm: (fileName: String, password: String) -> Unit,
+) {
+    val lokaColors = LokaTheme.colors
+    val defaultStem = remember(initialFileName) {
+        if (initialFileName.endsWith(".pdf", ignoreCase = true)) {
+            initialFileName.dropLast(4)
+        } else {
+            initialFileName
+        }
+    }
+    var fileNameInput by rememberSaveable(defaultStem) { mutableStateOf(defaultStem) }
+    var passwordInput by rememberSaveable { mutableStateOf("") }
+    var showPassword by rememberSaveable { mutableStateOf(false) }
+    var attemptedSubmit by rememberSaveable { mutableStateOf(false) }
+    val showEmptyError = attemptedSubmit && passwordInput.isEmpty()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(20.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        title = {
+            Text(
+                text = stringResource(R.string.unlock_dialog_title),
+                style = MaterialTheme.typography.titleLarge,
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = fileNameInput,
+                        onValueChange = { fileNameInput = it },
+                        label = { Text(text = stringResource(R.string.save_dialog_label)) },
+                        suffix = {
+                            Text(
+                                text = stringResource(R.string.save_dialog_suffix),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = lokaColors.muted,
+                            )
+                        },
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.medium,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                            focusedContainerColor = MaterialTheme.colorScheme.background,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.background,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = stringResource(R.string.save_dialog_helper, saveLocationLabel),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = lokaColors.muted,
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = passwordInput,
+                        onValueChange = { passwordInput = it },
+                        label = { Text(text = stringResource(R.string.protect_dialog_password_label)) },
+                        singleLine = true,
+                        isError = showEmptyError,
+                        visualTransformation = if (showPassword) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            imeAction = ImeAction.Done,
+                        ),
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { showPassword = !showPassword },
+                                modifier = Modifier.size(48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (showPassword) {
+                                        Icons.Outlined.VisibilityOff
+                                    } else {
+                                        Icons.Outlined.Visibility
+                                    },
+                                    contentDescription = stringResource(
+                                        if (showPassword) {
+                                            R.string.action_hide_password
+                                        } else {
+                                            R.string.action_show_password
+                                        },
+                                    ),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        },
+                        shape = MaterialTheme.shapes.medium,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                            focusedContainerColor = MaterialTheme.colorScheme.background,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.background,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = stringResource(
+                            if (showEmptyError) {
+                                R.string.protect_dialog_password_empty
+                            } else {
+                                R.string.unlock_dialog_hint
+                            },
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (showEmptyError) MaterialTheme.colorScheme.error else lokaColors.muted,
+                    )
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.action_cancel),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    attemptedSubmit = true
+                    if (passwordInput.isNotEmpty()) {
+                        val trimmed = fileNameInput.trim().ifEmpty { defaultStem }
+                        onConfirm(trimmed, passwordInput)
+                    }
+                },
+                shape = MaterialTheme.shapes.medium,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                ),
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.action_unlock),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        },
+    )
+}
+
+@Composable
+fun SplitPdfDialog(
+    target: SplitPdfTarget,
+    initialFileName: String,
+    saveLocationLabel: String,
+    onDismiss: () -> Unit,
+    onConfirm: (fileName: String, pageIndices: List<Int>) -> Unit,
+) {
+    val lokaColors = LokaTheme.colors
+    val defaultStem = remember(initialFileName) {
+        if (initialFileName.endsWith(".pdf", ignoreCase = true)) {
+            initialFileName.dropLast(4)
+        } else {
+            initialFileName
+        }
+    }
+    val defaultRange = remember(target.pageCount) {
+        if (target.pageCount <= 1) "1" else "1-${target.pageCount}"
+    }
+    var fileNameInput by rememberSaveable(defaultStem) { mutableStateOf(defaultStem) }
+    var rangeInput by rememberSaveable(target.sourceUri.toString()) { mutableStateOf(defaultRange) }
+    val parsedIndices = remember(rangeInput, target.pageCount) {
+        parsePageRanges(rangeInput, target.pageCount)
+    }
+    val isRangeInvalid = rangeInput.isNotBlank() && parsedIndices == null
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(20.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        title = {
+            Text(
+                text = stringResource(R.string.split_dialog_title),
+                style = MaterialTheme.typography.titleLarge,
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = fileNameInput,
+                        onValueChange = { fileNameInput = it },
+                        label = { Text(text = stringResource(R.string.save_dialog_label)) },
+                        suffix = {
+                            Text(
+                                text = stringResource(R.string.save_dialog_suffix),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = lokaColors.muted,
+                            )
+                        },
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.medium,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                            focusedContainerColor = MaterialTheme.colorScheme.background,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.background,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = stringResource(R.string.save_dialog_helper, saveLocationLabel),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = lokaColors.muted,
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = rangeInput,
+                        onValueChange = { rangeInput = it },
+                        label = { Text(text = stringResource(R.string.split_dialog_range_label)) },
+                        placeholder = {
+                            Text(
+                                text = stringResource(R.string.split_dialog_range_placeholder),
+                                color = lokaColors.muted,
+                            )
+                        },
+                        isError = isRangeInvalid,
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.medium,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                            focusedContainerColor = MaterialTheme.colorScheme.background,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.background,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = when {
+                            isRangeInvalid -> stringResource(
+                                R.string.split_dialog_range_invalid,
+                                target.pageCount,
+                            )
+                            parsedIndices != null -> pluralStringResource(
+                                R.plurals.split_selected_pages_plural,
+                                parsedIndices.size,
+                                parsedIndices.size,
+                            )
+                            else -> stringResource(
+                                R.string.split_dialog_range_helper,
+                                target.pageCount,
+                            )
+                        },
+                        style = MaterialTheme.typography.bodySmall.withTabularFigures(),
+                        color = when {
+                            isRangeInvalid -> MaterialTheme.colorScheme.error
+                            parsedIndices != null -> MaterialTheme.colorScheme.primary
+                            else -> lokaColors.muted
+                        },
+                    )
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.action_cancel),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val indices = parsedIndices ?: return@Button
+                    val trimmed = fileNameInput.trim().ifEmpty { defaultStem }
+                    onConfirm(trimmed, indices)
+                },
+                enabled = parsedIndices != null,
+                shape = MaterialTheme.shapes.medium,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                ),
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.action_split),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        },
+    )
+}
+
+@Composable
 fun IncomingPdfActionsDialog(
     displayName: String,
     onSelectFeature: (HomeFeature) -> Unit,
@@ -1528,7 +2354,9 @@ fun IncomingPdfActionsDialog(
             HomeFeature.WATERMARK,
             HomeFeature.COMPRESS_PDF,
             HomeFeature.REORDER_PDF,
+            HomeFeature.SPLIT_PDF,
             HomeFeature.PROTECT_PDF,
+            HomeFeature.UNLOCK_PDF,
             HomeFeature.SIGN_PDF,
             HomeFeature.EXTRACT_TEXT,
             HomeFeature.PDF_TO_WORD,

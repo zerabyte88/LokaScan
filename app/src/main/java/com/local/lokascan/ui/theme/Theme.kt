@@ -20,42 +20,46 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.local.lokascan.AppThemeMode
 
-// Warm Light ramp (paper and ink)
-private val WarmLightBackground = Color(0xFFF7F4EE)
-private val WarmLightCard = Color(0xFFFDFBF7)
-private val WarmLightRaised = Color(0xFFEFE9DF)
-private val WarmLightText = Color(0xFF1F1B16)
-private val WarmLightSecondary = Color(0xFF5E554A)
-private val WarmLightMuted = Color(0xFF7B7266)
-private val WarmLightAccent = Color(0xFF2F5D50)
-private val WarmLightOnAccent = Color(0xFFFDFBF7)
-private val WarmLightAccentContainer = Color(0xFFE4EDE9)
-private val WarmLightOnAccentContainer = Color(0xFF1F4037)
-private val WarmLightPositive = Color(0xFF16A34A)
-private val WarmLightNegative = Color(0xFFDC2626)
-private val WarmLightErrorContainer = Color(0xFFFBEAE9)
-private val WarmLightOnErrorContainer = Color(0xFF991B1B)
+// Cobalt Light ramp (archival paper and cobalt ink)
+private val CobaltLightBackground = Color(0xFFF4F6F9)
+private val CobaltLightCard = Color(0xFFFFFFFF)
+private val CobaltLightRaised = Color(0xFFE8EDF4)
+private val CobaltLightText = Color(0xFF111827)
+private val CobaltLightSecondary = Color(0xFF475569)
+private val CobaltLightMuted = Color(0xFF5D6B80)
+private val CobaltLightAccent = Color(0xFF1D5FD6)
+private val CobaltLightOnAccent = Color(0xFFFFFFFF)
+private val CobaltLightAccentContainer = Color(0xFFE3EDFD)
+private val CobaltLightOnAccentContainer = Color(0xFF123C8A)
+private val CobaltLightPositive = Color(0xFF15803D)
+private val CobaltLightNegative = Color(0xFFDC2626)
+private val CobaltLightErrorContainer = Color(0xFFFEECEC)
+private val CobaltLightOnErrorContainer = Color(0xFF991B1B)
 
-// Warm Dark ramp (paper and ink at night)
-private val WarmDarkBackground = Color(0xFF161513)
-private val WarmDarkCard = Color(0xFF1C1A18)
-private val WarmDarkRaised = Color(0xFF262421)
-private val WarmDarkText = Color(0xFFEFE9DE)
-private val WarmDarkSecondary = Color(0xFFAAA398)
-private val WarmDarkMuted = Color(0xFF8A847A)
-private val WarmDarkAccent = Color(0xFF6EB8A1)
-private val WarmDarkOnAccent = Color(0xFF161513)
-private val WarmDarkAccentContainer = Color(0xFF1E332C)
-private val WarmDarkOnAccentContainer = Color(0xFFC6E8DD)
-private val WarmDarkPositive = Color(0xFF4CC38A)
-private val WarmDarkNegative = Color(0xFFE5484D)
-private val WarmDarkErrorContainer = Color(0xFF381C1D)
-private val WarmDarkOnErrorContainer = Color(0xFFF9C6C8)
+// Cobalt Dark ramp (midnight slate and sky cobalt)
+private val CobaltDarkBackground = Color(0xFF0E1218)
+private val CobaltDarkCard = Color(0xFF151B24)
+private val CobaltDarkRaised = Color(0xFF1F2734)
+private val CobaltDarkText = Color(0xFFF1F5F9)
+private val CobaltDarkSecondary = Color(0xFF9AA8BD)
+private val CobaltDarkMuted = Color(0xFF7B8BA3)
+private val CobaltDarkAccent = Color(0xFF60A5FA)
+private val CobaltDarkOnAccent = Color(0xFF0B1524)
+private val CobaltDarkAccentContainer = Color(0xFF182942)
+private val CobaltDarkOnAccentContainer = Color(0xFFCFE3FF)
+private val CobaltDarkPositive = Color(0xFF4ADE80)
+private val CobaltDarkNegative = Color(0xFFF87171)
+private val CobaltDarkErrorContainer = Color(0xFF361A1E)
+private val CobaltDarkOnErrorContainer = Color(0xFFFECACA)
 
-// Deep Dark ramp (pure black AMOLED)
+// Deep Dark ramp (pure black AMOLED with crisp slate steps)
 private val DeepDarkBackground = Color(0xFF000000)
-private val DeepDarkCard = Color(0xFF0A0A0A)
-private val DeepDarkRaised = Color(0xFF141414)
+private val DeepDarkCard = Color(0xFF101318)
+private val DeepDarkRaised = Color(0xFF1A2029)
+private val DeepDarkText = Color(0xFFF3F6FA)
+private val DeepDarkOnAccent = Color(0xFF091220)
+private val DeepDarkAccentContainer = Color(0xFF142338)
+private val DeepDarkErrorContainer = Color(0xFF30161A)
 
 val LokaScanEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
@@ -68,111 +72,111 @@ data class LokaExtendedColors(
 )
 
 private val LightLokaExtendedColors = LokaExtendedColors(
-    raised = WarmLightRaised,
-    muted = WarmLightMuted,
-    hairline = WarmLightText.copy(alpha = 0.08f),
-    positive = WarmLightPositive,
+    raised = CobaltLightRaised,
+    muted = CobaltLightMuted,
+    hairline = CobaltLightText.copy(alpha = 0.08f),
+    positive = CobaltLightPositive,
 )
 
 private val DarkLokaExtendedColors = LokaExtendedColors(
-    raised = WarmDarkRaised,
-    muted = WarmDarkMuted,
-    hairline = WarmDarkText.copy(alpha = 0.08f),
-    positive = WarmDarkPositive,
+    raised = CobaltDarkRaised,
+    muted = CobaltDarkMuted,
+    hairline = CobaltDarkText.copy(alpha = 0.09f),
+    positive = CobaltDarkPositive,
 )
 
 private val DeepDarkLokaExtendedColors = LokaExtendedColors(
     raised = DeepDarkRaised,
-    muted = WarmDarkMuted,
+    muted = CobaltDarkMuted,
     hairline = Color.White.copy(alpha = 0.10f),
-    positive = WarmDarkPositive,
+    positive = CobaltDarkPositive,
 )
 
 val LocalLokaColors = staticCompositionLocalOf { LightLokaExtendedColors }
 
 private val LokaLightColorScheme = lightColorScheme(
-    primary = WarmLightAccent,
-    onPrimary = WarmLightOnAccent,
-    primaryContainer = WarmLightAccentContainer,
-    onPrimaryContainer = WarmLightOnAccentContainer,
-    secondary = WarmLightSecondary,
-    onSecondary = WarmLightCard,
-    secondaryContainer = WarmLightRaised,
-    onSecondaryContainer = WarmLightText,
-    tertiary = WarmLightAccent,
-    onTertiary = WarmLightOnAccent,
-    background = WarmLightBackground,
-    onBackground = WarmLightText,
-    surface = WarmLightCard,
-    onSurface = WarmLightText,
-    surfaceVariant = WarmLightRaised,
-    onSurfaceVariant = WarmLightSecondary,
-    surfaceContainerLowest = WarmLightCard,
-    surfaceContainerLow = WarmLightCard,
-    surfaceContainer = WarmLightRaised,
-    surfaceContainerHigh = WarmLightRaised,
-    surfaceContainerHighest = WarmLightRaised,
-    outline = WarmLightText.copy(alpha = 0.16f),
-    outlineVariant = WarmLightText.copy(alpha = 0.08f),
-    error = WarmLightNegative,
-    onError = WarmLightOnAccent,
-    errorContainer = WarmLightErrorContainer,
-    onErrorContainer = WarmLightOnErrorContainer,
-    inverseSurface = WarmDarkCard,
-    inverseOnSurface = WarmDarkText,
-    inversePrimary = WarmDarkAccent,
+    primary = CobaltLightAccent,
+    onPrimary = CobaltLightOnAccent,
+    primaryContainer = CobaltLightAccentContainer,
+    onPrimaryContainer = CobaltLightOnAccentContainer,
+    secondary = CobaltLightSecondary,
+    onSecondary = CobaltLightCard,
+    secondaryContainer = CobaltLightRaised,
+    onSecondaryContainer = CobaltLightText,
+    tertiary = CobaltLightAccent,
+    onTertiary = CobaltLightOnAccent,
+    background = CobaltLightBackground,
+    onBackground = CobaltLightText,
+    surface = CobaltLightCard,
+    onSurface = CobaltLightText,
+    surfaceVariant = CobaltLightRaised,
+    onSurfaceVariant = CobaltLightSecondary,
+    surfaceContainerLowest = CobaltLightCard,
+    surfaceContainerLow = CobaltLightCard,
+    surfaceContainer = CobaltLightRaised,
+    surfaceContainerHigh = CobaltLightRaised,
+    surfaceContainerHighest = CobaltLightRaised,
+    outline = CobaltLightText.copy(alpha = 0.15f),
+    outlineVariant = CobaltLightText.copy(alpha = 0.08f),
+    error = CobaltLightNegative,
+    onError = CobaltLightOnAccent,
+    errorContainer = CobaltLightErrorContainer,
+    onErrorContainer = CobaltLightOnErrorContainer,
+    inverseSurface = CobaltDarkCard,
+    inverseOnSurface = CobaltDarkText,
+    inversePrimary = CobaltDarkAccent,
 )
 
 private val LokaDarkColorScheme = darkColorScheme(
-    primary = WarmDarkAccent,
-    onPrimary = WarmDarkOnAccent,
-    primaryContainer = WarmDarkAccentContainer,
-    onPrimaryContainer = WarmDarkOnAccentContainer,
-    secondary = WarmDarkSecondary,
-    onSecondary = WarmDarkBackground,
-    secondaryContainer = WarmDarkRaised,
-    onSecondaryContainer = WarmDarkText,
-    tertiary = WarmDarkAccent,
-    onTertiary = WarmDarkOnAccent,
-    background = WarmDarkBackground,
-    onBackground = WarmDarkText,
-    surface = WarmDarkCard,
-    onSurface = WarmDarkText,
-    surfaceVariant = WarmDarkRaised,
-    onSurfaceVariant = WarmDarkSecondary,
-    surfaceContainerLowest = WarmDarkBackground,
-    surfaceContainerLow = WarmDarkCard,
-    surfaceContainer = WarmDarkCard,
-    surfaceContainerHigh = WarmDarkRaised,
-    surfaceContainerHighest = WarmDarkRaised,
-    outline = WarmDarkText.copy(alpha = 0.16f),
-    outlineVariant = WarmDarkText.copy(alpha = 0.08f),
-    error = WarmDarkNegative,
-    onError = WarmDarkOnAccent,
-    errorContainer = WarmDarkErrorContainer,
-    onErrorContainer = WarmDarkOnErrorContainer,
-    inverseSurface = WarmLightCard,
-    inverseOnSurface = WarmLightText,
-    inversePrimary = WarmLightAccent,
+    primary = CobaltDarkAccent,
+    onPrimary = CobaltDarkOnAccent,
+    primaryContainer = CobaltDarkAccentContainer,
+    onPrimaryContainer = CobaltDarkOnAccentContainer,
+    secondary = CobaltDarkSecondary,
+    onSecondary = CobaltDarkBackground,
+    secondaryContainer = CobaltDarkRaised,
+    onSecondaryContainer = CobaltDarkText,
+    tertiary = CobaltDarkAccent,
+    onTertiary = CobaltDarkOnAccent,
+    background = CobaltDarkBackground,
+    onBackground = CobaltDarkText,
+    surface = CobaltDarkCard,
+    onSurface = CobaltDarkText,
+    surfaceVariant = CobaltDarkRaised,
+    onSurfaceVariant = CobaltDarkSecondary,
+    surfaceContainerLowest = CobaltDarkBackground,
+    surfaceContainerLow = CobaltDarkCard,
+    surfaceContainer = CobaltDarkCard,
+    surfaceContainerHigh = CobaltDarkRaised,
+    surfaceContainerHighest = CobaltDarkRaised,
+    outline = CobaltDarkText.copy(alpha = 0.16f),
+    outlineVariant = CobaltDarkText.copy(alpha = 0.09f),
+    error = CobaltDarkNegative,
+    onError = CobaltDarkOnAccent,
+    errorContainer = CobaltDarkErrorContainer,
+    onErrorContainer = CobaltDarkOnErrorContainer,
+    inverseSurface = CobaltLightCard,
+    inverseOnSurface = CobaltLightText,
+    inversePrimary = CobaltLightAccent,
 )
 
 private val LokaDeepDarkColorScheme = darkColorScheme(
-    primary = WarmDarkAccent,
-    onPrimary = WarmDarkOnAccent,
-    primaryContainer = WarmDarkAccentContainer,
-    onPrimaryContainer = WarmDarkOnAccentContainer,
-    secondary = WarmDarkSecondary,
+    primary = CobaltDarkAccent,
+    onPrimary = DeepDarkOnAccent,
+    primaryContainer = DeepDarkAccentContainer,
+    onPrimaryContainer = CobaltDarkOnAccentContainer,
+    secondary = CobaltDarkSecondary,
     onSecondary = DeepDarkBackground,
     secondaryContainer = DeepDarkRaised,
-    onSecondaryContainer = WarmDarkText,
-    tertiary = WarmDarkAccent,
-    onTertiary = WarmDarkOnAccent,
+    onSecondaryContainer = DeepDarkText,
+    tertiary = CobaltDarkAccent,
+    onTertiary = DeepDarkOnAccent,
     background = DeepDarkBackground,
-    onBackground = WarmDarkText,
+    onBackground = DeepDarkText,
     surface = DeepDarkCard,
-    onSurface = WarmDarkText,
+    onSurface = DeepDarkText,
     surfaceVariant = DeepDarkRaised,
-    onSurfaceVariant = WarmDarkSecondary,
+    onSurfaceVariant = CobaltDarkSecondary,
     surfaceContainerLowest = DeepDarkBackground,
     surfaceContainerLow = DeepDarkCard,
     surfaceContainer = DeepDarkCard,
@@ -180,13 +184,13 @@ private val LokaDeepDarkColorScheme = darkColorScheme(
     surfaceContainerHighest = DeepDarkRaised,
     outline = Color.White.copy(alpha = 0.18f),
     outlineVariant = Color.White.copy(alpha = 0.10f),
-    error = WarmDarkNegative,
-    onError = WarmDarkOnAccent,
-    errorContainer = WarmDarkErrorContainer,
-    onErrorContainer = WarmDarkOnErrorContainer,
-    inverseSurface = WarmLightCard,
-    inverseOnSurface = WarmLightText,
-    inversePrimary = WarmLightAccent,
+    error = CobaltDarkNegative,
+    onError = DeepDarkOnAccent,
+    errorContainer = DeepDarkErrorContainer,
+    onErrorContainer = CobaltDarkOnErrorContainer,
+    inverseSurface = CobaltLightCard,
+    inverseOnSurface = CobaltLightText,
+    inversePrimary = CobaltLightAccent,
 )
 
 val LokaTypography = Typography(

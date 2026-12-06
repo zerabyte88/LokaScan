@@ -64,6 +64,7 @@ import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import com.local.lokascan.ui.AllFeaturesScreen
 import com.local.lokascan.ui.BusyProgressStrip
+import com.local.lokascan.ui.ClearRecentsConfirmDialog
 import com.local.lokascan.ui.CompressPdfDialog
 import com.local.lokascan.ui.EmptyScanWorkspace
 import com.local.lokascan.ui.ErrorNoticeBanner
@@ -86,6 +87,8 @@ import com.local.lokascan.ui.SettingsScreen
 import com.local.lokascan.ui.SignPdfScreen
 import com.local.lokascan.ui.SignaturePadDialog
 import com.local.lokascan.ui.SimpleSavePdfDialog
+import com.local.lokascan.ui.SplitPdfDialog
+import com.local.lokascan.ui.UnlockPdfDialog
 import com.local.lokascan.ui.WatermarkPdfDialog
 import com.local.lokascan.ui.WorkspaceActionBar
 import com.local.lokascan.ui.WorkspaceActionConfirmDialog
@@ -101,6 +104,9 @@ import com.local.lokascan.util.shareTextExternally
 
 private const val SCAN_PAGE_LIMIT = 50
 private const val ID_CARD_SCAN_PAGE_LIMIT = 2
+private const val ACTION_SHORTCUT_SCAN = "com.local.lokascan.action.SHORTCUT_SCAN"
+private const val ACTION_SHORTCUT_ID_CARD = "com.local.lokascan.action.SHORTCUT_ID_CARD"
+private const val ACTION_SHORTCUT_EXTRACT_TEXT = "com.local.lokascan.action.SHORTCUT_EXTRACT_TEXT"
 
 private enum class ActiveScreen {
     HOME_OR_SCAN,
@@ -127,7 +133,10 @@ private fun extractActionableIntent(intent: Intent?): Intent? {
     return when (action) {
         Intent.ACTION_SEND,
         Intent.ACTION_SEND_MULTIPLE,
-        Intent.ACTION_VIEW -> intent
+        Intent.ACTION_VIEW,
+        ACTION_SHORTCUT_SCAN,
+        ACTION_SHORTCUT_ID_CARD,
+        ACTION_SHORTCUT_EXTRACT_TEXT -> intent
         else -> null
     }
 }
@@ -294,6 +303,8 @@ private fun LokaScanApp(
         var pdfToWordDialogInitialName by rememberSaveable { mutableStateOf("") }
         var pendingProtectPdfUriString by rememberSaveable { mutableStateOf<String?>(null) }
         var protectDialogInitialName by rememberSaveable { mutableStateOf("") }
+        var pendingUnlockPdfUriString by rememberSaveable { mutableStateOf<String?>(null) }
+        var unlockDialogInitialName by rememberSaveable { mutableStateOf("") }
         var showSignaturePadDialog by rememberSaveable { mutableStateOf(false) }
         var showSignSaveDialog by rememberSaveable { mutableStateOf(false) }
         var signDialogInitialName by rememberSaveable { mutableStateOf("") }
@@ -303,6 +314,7 @@ private fun LokaScanApp(
         var showReorderSaveDialog by rememberSaveable { mutableStateOf(false) }
         var reorderDialogInitialName by rememberSaveable { mutableStateOf("") }
         var showLeaveToolConfirm by rememberSaveable { mutableStateOf(false) }
+        var showClearRecentsConfirm by rememberSaveable { mutableStateOf(false) }
         var pendingConfirmActionName by rememberSaveable { mutableStateOf<String?>(null) }
         var showSettings by rememberSaveable { mutableStateOf(false) }
         var showAllFeatures by rememberSaveable { mutableStateOf(false) }
@@ -349,24 +361,6 @@ private fun LokaScanApp(
         fun requestLeaveSign() {
             if (isBusy) return
             showLeaveToolConfirm = true
-        }
-
-        LaunchedEffect(incomingIntent) {
-            val intentToProcess = incomingIntent ?: return@LaunchedEffect
-            onConsumeIncomingIntent()
-            val parsed = parseIncomingShareIntent(intentToProcess, activity.contentResolver)
-            if (parsed == null) {
-                viewModel.onScanError(activity.getString(R.string.error_incoming_file_unreadable))
-                return@LaunchedEffect
-            }
-            showSettings = false
-            showAllFeatures = false
-            editingHomeFeatures = false
-            showRecentsHistory = false
-            when (parsed.kind) {
-                IncomingShareKind.PDF -> viewModel.handleIncomingPdfUris(parsed.uris)
-                IncomingShareKind.IMAGES -> viewModel.handleIncomingImageUris(parsed.uris)
-            }
         }
 
         val activeSignSourceUri = uiState.signPdfSession?.sourceUri
@@ -495,6 +489,23 @@ private fun LokaScanApp(
             }
         }
 
+        val unlockPdfPickerLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.OpenDocument(),
+        ) { uri ->
+            if (uri != null) {
+                unlockDialogInitialName = viewModel.defaultUnlockedPdfFileName(uri)
+                pendingUnlockPdfUriString = uri.toString()
+            }
+        }
+
+        val splitPdfPickerLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.OpenDocument(),
+        ) { uri ->
+            if (uri != null) {
+                viewModel.prepareSplitPdf(uri)
+            }
+        }
+
         val scannerLauncher = rememberLauncherForActivityResult(
             contract = ActivityResultContracts.StartIntentSenderForResult(),
         ) { activityResult ->
@@ -569,6 +580,38 @@ private fun LokaScanApp(
                 viewModel.consumePendingScanMode()
                 val detail = error.localizedMessage?.takeIf { it.isNotBlank() }
                 viewModel.onScanError(detail ?: fallback)
+            }
+        }
+
+        LaunchedEffect(incomingIntent) {
+            val intentToProcess = incomingIntent ?: return@LaunchedEffect
+            onConsumeIncomingIntent()
+            showSettings = false
+            showAllFeatures = false
+            editingHomeFeatures = false
+            showRecentsHistory = false
+            when (intentToProcess.action) {
+                ACTION_SHORTCUT_SCAN -> {
+                    if (!isBusy) launchDocumentScanner(PendingScanMode.NORMAL)
+                    return@LaunchedEffect
+                }
+                ACTION_SHORTCUT_ID_CARD -> {
+                    if (!isBusy) launchDocumentScanner(PendingScanMode.ID_CARD)
+                    return@LaunchedEffect
+                }
+                ACTION_SHORTCUT_EXTRACT_TEXT -> {
+                    if (!isBusy) showExtractTextSourceDialog = true
+                    return@LaunchedEffect
+                }
+            }
+            val parsed = parseIncomingShareIntent(intentToProcess, activity.contentResolver)
+            if (parsed == null) {
+                viewModel.onScanError(activity.getString(R.string.error_incoming_file_unreadable))
+                return@LaunchedEffect
+            }
+            when (parsed.kind) {
+                IncomingShareKind.PDF -> viewModel.handleIncomingPdfUris(parsed.uris)
+                IncomingShareKind.IMAGES -> viewModel.handleIncomingImageUris(parsed.uris)
             }
         }
 
@@ -672,6 +715,20 @@ private fun LokaScanApp(
                         viewModel.onScanError(error.localizedMessage.orEmpty())
                     }
                 }
+                HomeFeature.UNLOCK_PDF -> {
+                    runCatching {
+                        unlockPdfPickerLauncher.launch(arrayOf("application/pdf"))
+                    }.onFailure { error ->
+                        viewModel.onScanError(error.localizedMessage.orEmpty())
+                    }
+                }
+                HomeFeature.SPLIT_PDF -> {
+                    runCatching {
+                        splitPdfPickerLauncher.launch(arrayOf("application/pdf"))
+                    }.onFailure { error ->
+                        viewModel.onScanError(error.localizedMessage.orEmpty())
+                    }
+                }
             }
         }
         val handleOpenRecentExport: (RecentExport) -> Unit = { item ->
@@ -725,6 +782,12 @@ private fun LokaScanApp(
                         currentSaveLocation = uiState.saveLocation,
                         onSelectDefaultSaveLocation = viewModel::setDefaultSaveLocation,
                         onSelectCustomSaveLocation = viewModel::setCustomSaveLocation,
+                        currentImageSaveLocation = uiState.imageSaveLocation,
+                        onSelectDefaultImageSaveLocation = viewModel::setDefaultImageSaveLocation,
+                        onSelectCustomImageSaveLocation = viewModel::setCustomImageSaveLocation,
+                        isBusy = isBusy,
+                        onComputeCacheSizeBytes = viewModel::computeClearableCacheSizeBytes,
+                        onClearCache = viewModel::clearAppCache,
                         onBack = { showSettings = false },
                     )
                 }
@@ -809,9 +872,7 @@ private fun LokaScanApp(
                         isEditing = editingHomeFeatures,
                         onToggleEditing = { editingHomeFeatures = it },
                         onFeatureClick = handleFeatureClick,
-                        onMoveFeature = viewModel::moveFeatureOnHome,
-                        onAddFeature = viewModel::addFeatureToHome,
-                        onRemoveFeature = viewModel::removeFeatureFromHome,
+                        onUpdatePinnedFeatures = viewModel::setHomeFeatures,
                         onResetFeatures = viewModel::resetHomeFeaturesToDefault,
                         onBack = {
                             editingHomeFeatures = false
@@ -829,7 +890,11 @@ private fun LokaScanApp(
                         onOpenRecentExport = handleOpenRecentExport,
                         onShareRecentExport = handleShareRecentExport,
                         onRemoveRecentExport = { item -> viewModel.removeRecentExport(item.uri) },
-                        onClearRecentExports = viewModel::clearRecentExports,
+                        onClearRecentExports = {
+                            if (uiState.recentExports.isNotEmpty()) {
+                                showClearRecentsConfirm = true
+                            }
+                        },
                         onBack = { showRecentsHistory = false },
                         bannerContent = sharedBanners,
                         snackbarHost = sharedSnackbarHost,
@@ -942,7 +1007,11 @@ private fun LokaScanApp(
                                             onRemoveRecentExport = { item ->
                                                 viewModel.removeRecentExport(item.uri)
                                             },
-                                            onClearRecentExports = viewModel::clearRecentExports,
+                                            onClearRecentExports = {
+                                                if (uiState.recentExports.isNotEmpty()) {
+                                                    showClearRecentsConfirm = true
+                                                }
+                                            },
                                         )
                                     } else {
                                         ScannedDocumentWorkspace(
@@ -1014,6 +1083,17 @@ private fun LokaScanApp(
                 )
             }
 
+            if (showClearRecentsConfirm && uiState.recentExports.isNotEmpty()) {
+                ClearRecentsConfirmDialog(
+                    count = uiState.recentExports.size,
+                    onDismiss = { showClearRecentsConfirm = false },
+                    onConfirm = {
+                        showClearRecentsConfirm = false
+                        viewModel.clearRecentExports()
+                    },
+                )
+            }
+
             if (showSaveDialog) {
                 val effectiveInitialName = saveDialogInitialName.ifBlank {
                     viewModel.defaultPdfFileName().also { saveDialogInitialName = it }
@@ -1024,13 +1104,15 @@ private fun LokaScanApp(
                     pageCount = uiState.pages.size,
                     initialLayoutMode = uiState.preferredPdfLayoutMode,
                     onDismiss = { showSaveDialog = false },
-                    onConfirm = { fileName, quality, layoutMode, watermarkText ->
+                    onConfirm = { fileName, quality, layoutMode, watermarkText, paperSize, searchablePdf ->
                         showSaveDialog = false
                         viewModel.savePdf(
                             rawName = fileName,
                             quality = quality,
                             layoutMode = layoutMode,
                             watermarkText = watermarkText,
+                            paperSize = paperSize,
+                            searchablePdf = searchablePdf,
                         )
                     },
                 )
@@ -1167,6 +1249,45 @@ private fun LokaScanApp(
                 )
             }
 
+            val pendingUnlockUri = pendingUnlockPdfUriString?.let {
+                runCatching { Uri.parse(it) }.getOrNull()
+            }
+            if (pendingUnlockUri != null) {
+                UnlockPdfDialog(
+                    initialFileName = unlockDialogInitialName,
+                    saveLocationLabel = uiState.saveLocation.displayLabel(),
+                    onDismiss = { pendingUnlockPdfUriString = null },
+                    onConfirm = { fileName, password ->
+                        pendingUnlockPdfUriString = null
+                        viewModel.unlockExistingPdf(
+                            sourcePdfUri = pendingUnlockUri,
+                            rawName = fileName,
+                            password = password,
+                        )
+                    },
+                )
+            }
+
+            val splitTarget = uiState.splitPdfTarget
+            if (splitTarget != null) {
+                val initialSplitName = remember(splitTarget.sourceUri, splitTarget.displayName) {
+                    viewModel.defaultSplitPdfFileName(splitTarget.displayName)
+                }
+                SplitPdfDialog(
+                    target = splitTarget,
+                    initialFileName = initialSplitName,
+                    saveLocationLabel = uiState.saveLocation.displayLabel(),
+                    onDismiss = viewModel::dismissSplitPdfDialog,
+                    onConfirm = { fileName, pageIndices ->
+                        viewModel.splitExistingPdf(
+                            target = splitTarget,
+                            rawName = fileName,
+                            pageIndices = pageIndices,
+                        )
+                    },
+                )
+            }
+
             if (showSignaturePadDialog) {
                 SignaturePadDialog(
                     onDismiss = {
@@ -1175,8 +1296,8 @@ private fun LokaScanApp(
                             viewModel.closeSignPdfSession()
                         }
                     },
-                    onSaveStrokes = { strokes ->
-                        if (viewModel.saveDrawnSignature(strokes)) {
+                    onSaveStrokes = { strokes, inkColor ->
+                        if (viewModel.saveDrawnSignature(strokes, inkColor)) {
                             showSignaturePadDialog = false
                         }
                     },
@@ -1220,6 +1341,21 @@ private fun LokaScanApp(
                                     displayNameOverride = incomingPdf.displayName,
                                 )
                                 pendingProtectPdfUriString = incomingPdf.uri.toString()
+                            }
+
+                            HomeFeature.UNLOCK_PDF -> {
+                                unlockDialogInitialName = viewModel.defaultUnlockedPdfFileName(
+                                    sourceUri = incomingPdf.uri,
+                                    displayNameOverride = incomingPdf.displayName,
+                                )
+                                pendingUnlockPdfUriString = incomingPdf.uri.toString()
+                            }
+
+                            HomeFeature.SPLIT_PDF -> {
+                                viewModel.prepareSplitPdf(
+                                    uri = incomingPdf.uri,
+                                    displayNameOverride = incomingPdf.displayName,
+                                )
                             }
 
                             HomeFeature.SIGN_PDF -> {
@@ -1394,6 +1530,14 @@ private fun AppStatusBanners(
                 }
             BusyTaskKind.PROTECTING_PDF ->
                 stringResource(R.string.status_protecting_pdf)
+            BusyTaskKind.UNLOCKING_PDF ->
+                stringResource(R.string.status_unlocking_pdf)
+            BusyTaskKind.SPLITTING_PDF ->
+                if (progressCurrent != null && progressTotal != null) {
+                    stringResource(R.string.status_splitting_pdf_progress, progressCurrent, progressTotal)
+                } else {
+                    stringResource(R.string.status_splitting_pdf)
+                }
             BusyTaskKind.SIGNING_PDF ->
                 stringResource(R.string.status_signing_pdf)
             BusyTaskKind.RUNNING_OCR ->

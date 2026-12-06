@@ -47,11 +47,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -64,6 +68,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -86,9 +91,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.local.lokascan.AppLanguage
 import com.local.lokascan.AppThemeMode
+import com.local.lokascan.ImageSaveLocation
 import com.local.lokascan.PdfSaveLocation
 import com.local.lokascan.R
 import com.local.lokascan.displayLabel
+import com.local.lokascan.formatFileSizeBytes
 import com.local.lokascan.formatTreeDocumentLabel
 import com.local.lokascan.ui.theme.LokaMonoTabularStyle
 import com.local.lokascan.ui.theme.LokaScanEasing
@@ -109,6 +116,11 @@ private sealed interface SettingsRoute {
     data class LicenseDetail(val entry: LicenseEntry) : SettingsRoute
 }
 
+private enum class FolderPickerTarget {
+    PDF,
+    IMAGE,
+}
+
 @Composable
 fun SettingsScreen(
     activity: Activity,
@@ -119,6 +131,12 @@ fun SettingsScreen(
     currentSaveLocation: PdfSaveLocation,
     onSelectDefaultSaveLocation: () -> Unit,
     onSelectCustomSaveLocation: (Uri, String) -> Unit,
+    currentImageSaveLocation: ImageSaveLocation,
+    onSelectDefaultImageSaveLocation: () -> Unit,
+    onSelectCustomImageSaveLocation: (Uri, String) -> Unit,
+    isBusy: Boolean,
+    onComputeCacheSizeBytes: suspend () -> Long,
+    onClearCache: suspend () -> Long,
     onBack: () -> Unit,
 ) {
     val lokaColors = LokaTheme.colors
@@ -128,8 +146,17 @@ fun SettingsScreen(
     var showLanguageDialog by rememberSaveable { mutableStateOf(false) }
     var showThemeDialog by rememberSaveable { mutableStateOf(false) }
     var showSaveLocationDialog by rememberSaveable { mutableStateOf(false) }
+    var showImageSaveLocationDialog by rememberSaveable { mutableStateOf(false) }
+    var showClearCacheDialog by rememberSaveable { mutableStateOf(false) }
+    var pendingFolderTargetName by rememberSaveable { mutableStateOf(FolderPickerTarget.PDF.name) }
+    var cacheSizeBytes by remember { mutableStateOf<Long?>(null) }
+    var isClearingCache by remember { mutableStateOf(false) }
     var routeIndex by rememberSaveable { mutableIntStateOf(0) }
     var selectedLicenseIndex by rememberSaveable { mutableIntStateOf(-1) }
+
+    LaunchedEffect(Unit) {
+        cacheSizeBytes = onComputeCacheSizeBytes()
+    }
 
     val route: SettingsRoute = when (routeIndex) {
         1 -> SettingsRoute.Licenses
@@ -150,6 +177,9 @@ fun SettingsScreen(
         contract = ActivityResultContracts.OpenDocumentTree(),
     ) { treeUri ->
         if (treeUri != null) {
+            val target = FolderPickerTarget.entries
+                .firstOrNull { it.name == pendingFolderTargetName }
+                ?: FolderPickerTarget.PDF
             val permissionResult = runCatching {
                 activity.contentResolver.takePersistableUriPermission(
                     treeUri,
@@ -158,6 +188,7 @@ fun SettingsScreen(
             }
             if (permissionResult.isFailure) {
                 showSaveLocationDialog = false
+                showImageSaveLocationDialog = false
                 showSettingsSnackbar(
                     activity.getString(R.string.error_folder_permission_failed),
                 )
@@ -167,8 +198,16 @@ fun SettingsScreen(
                 runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull(),
                 currentLanguage,
             )
-            onSelectCustomSaveLocation(treeUri, label)
-            showSaveLocationDialog = false
+            when (target) {
+                FolderPickerTarget.PDF -> {
+                    onSelectCustomSaveLocation(treeUri, label)
+                    showSaveLocationDialog = false
+                }
+                FolderPickerTarget.IMAGE -> {
+                    onSelectCustomImageSaveLocation(treeUri, label)
+                    showImageSaveLocationDialog = false
+                }
+            }
         }
     }
 
@@ -255,9 +294,50 @@ fun SettingsScreen(
                                     currentThemeMode = currentThemeMode,
                                     onClick = { showThemeDialog = true },
                                 )
+                            }
+
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.settings_section_storage),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = lokaColors.muted,
+                                    modifier = Modifier.padding(start = 4.dp),
+                                )
                                 SaveLocationSettingCard(
                                     currentSaveLocation = currentSaveLocation,
                                     onClick = { showSaveLocationDialog = true },
+                                )
+                                ImageSaveLocationSettingCard(
+                                    currentImageSaveLocation = currentImageSaveLocation,
+                                    onClick = { showImageSaveLocationDialog = true },
+                                )
+                                val cacheSizeLabel = when {
+                                    isClearingCache -> stringResource(R.string.settings_clear_cache_clearing)
+                                    cacheSizeBytes == null -> stringResource(R.string.settings_clear_cache_calculating)
+                                    else -> formatFileSizeBytes(cacheSizeBytes ?: 0L)
+                                }
+                                ClearCacheSettingCard(
+                                    value = cacheSizeLabel,
+                                    onClick = {
+                                        if (isClearingCache) return@ClearCacheSettingCard
+                                        if (isBusy) {
+                                            showSettingsSnackbar(
+                                                activity.getString(R.string.settings_clear_cache_busy),
+                                            )
+                                            return@ClearCacheSettingCard
+                                        }
+                                        val currentBytes = cacheSizeBytes ?: return@ClearCacheSettingCard
+                                        if (currentBytes <= 0L) {
+                                            showSettingsSnackbar(
+                                                activity.getString(R.string.settings_clear_cache_empty),
+                                            )
+                                        } else {
+                                            showClearCacheDialog = true
+                                        }
+                                    },
                                 )
                             }
 
@@ -334,12 +414,17 @@ fun SettingsScreen(
 
     if (showSaveLocationDialog) {
         SaveLocationDialog(
-            currentSaveLocation = currentSaveLocation,
+            title = stringResource(R.string.settings_save_location_dialog_title),
+            defaultTitle = stringResource(R.string.save_location_default_title),
+            defaultDescription = stringResource(R.string.save_location_default_desc),
+            isDefaultSelected = currentSaveLocation is PdfSaveLocation.DefaultDocuments,
+            customFolderLabel = (currentSaveLocation as? PdfSaveLocation.CustomFolder)?.displayLabel(),
             onSelectDefault = {
                 showSaveLocationDialog = false
                 onSelectDefaultSaveLocation()
             },
             onPickCustomFolder = {
+                pendingFolderTargetName = FolderPickerTarget.PDF.name
                 val launchResult = runCatching { folderPickerLauncher.launch(null) }
                 if (launchResult.isFailure) {
                     showSaveLocationDialog = false
@@ -349,6 +434,59 @@ fun SettingsScreen(
                 }
             },
             onDismiss = { showSaveLocationDialog = false },
+        )
+    }
+
+    if (showImageSaveLocationDialog) {
+        SaveLocationDialog(
+            title = stringResource(R.string.settings_image_save_location_dialog_title),
+            defaultTitle = stringResource(R.string.image_save_location_default_title),
+            defaultDescription = stringResource(R.string.image_save_location_default_desc),
+            isDefaultSelected = currentImageSaveLocation is ImageSaveLocation.DefaultPictures,
+            customFolderLabel = (currentImageSaveLocation as? ImageSaveLocation.CustomFolder)?.displayLabel(),
+            onSelectDefault = {
+                showImageSaveLocationDialog = false
+                onSelectDefaultImageSaveLocation()
+            },
+            onPickCustomFolder = {
+                pendingFolderTargetName = FolderPickerTarget.IMAGE.name
+                val launchResult = runCatching { folderPickerLauncher.launch(null) }
+                if (launchResult.isFailure) {
+                    showImageSaveLocationDialog = false
+                    showSettingsSnackbar(
+                        activity.getString(R.string.error_folder_permission_failed),
+                    )
+                }
+            },
+            onDismiss = { showImageSaveLocationDialog = false },
+        )
+    }
+
+    if (showClearCacheDialog) {
+        val pendingSizeText = formatFileSizeBytes((cacheSizeBytes ?: 0L).coerceAtLeast(0L))
+        ClearCacheConfirmDialog(
+            sizeLabel = pendingSizeText,
+            onDismiss = { showClearCacheDialog = false },
+            onConfirm = {
+                showClearCacheDialog = false
+                if (isClearingCache) return@ClearCacheConfirmDialog
+                isClearingCache = true
+                coroutineScope.launch {
+                    val freedBytes = runCatching { onClearCache() }.getOrDefault(0L)
+                    val remainingBytes = runCatching { onComputeCacheSizeBytes() }.getOrDefault(0L)
+                    cacheSizeBytes = remainingBytes
+                    isClearingCache = false
+                    val message = if (freedBytes > 0L) {
+                        activity.getString(
+                            R.string.settings_clear_cache_done,
+                            formatFileSizeBytes(freedBytes),
+                        )
+                    } else {
+                        activity.getString(R.string.settings_clear_cache_empty)
+                    }
+                    showSettingsSnackbar(message)
+                }
+            },
         )
     }
 }
@@ -438,6 +576,32 @@ private fun SaveLocationSettingCard(
         icon = Icons.Outlined.Folder,
         title = stringResource(R.string.settings_save_location_title),
         value = currentSaveLocation.displayLabel(),
+        onClick = onClick,
+    )
+}
+
+@Composable
+private fun ImageSaveLocationSettingCard(
+    currentImageSaveLocation: ImageSaveLocation,
+    onClick: () -> Unit,
+) {
+    GeneralSettingCard(
+        icon = Icons.Outlined.PhotoLibrary,
+        title = stringResource(R.string.settings_image_save_location_title),
+        value = currentImageSaveLocation.displayLabel(),
+        onClick = onClick,
+    )
+}
+
+@Composable
+private fun ClearCacheSettingCard(
+    value: String,
+    onClick: () -> Unit,
+) {
+    GeneralSettingCard(
+        icon = Icons.Outlined.CleaningServices,
+        title = stringResource(R.string.settings_clear_cache_title),
+        value = value,
         onClick = onClick,
     )
 }
@@ -1128,17 +1292,20 @@ private fun ThemePickerDialog(
 
 @Composable
 private fun SaveLocationDialog(
-    currentSaveLocation: PdfSaveLocation,
+    title: String,
+    defaultTitle: String,
+    defaultDescription: String,
+    isDefaultSelected: Boolean,
+    customFolderLabel: String?,
     onSelectDefault: () -> Unit,
     onPickCustomFolder: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val isDefaultSelected = currentSaveLocation is PdfSaveLocation.DefaultDocuments
-    val isCustomSelected = currentSaveLocation is PdfSaveLocation.CustomFolder
-    val customDesc = if (currentSaveLocation is PdfSaveLocation.CustomFolder) {
+    val isCustomSelected = !isDefaultSelected
+    val customDesc = if (customFolderLabel != null) {
         stringResource(
             R.string.save_location_custom_desc_selected,
-            currentSaveLocation.displayLabel(),
+            customFolderLabel,
         )
     } else {
         stringResource(R.string.save_location_custom_desc_empty)
@@ -1152,7 +1319,7 @@ private fun SaveLocationDialog(
         textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         title = {
             Text(
-                text = stringResource(R.string.settings_save_location_dialog_title),
+                text = title,
                 style = MaterialTheme.typography.titleLarge,
             )
         },
@@ -1164,8 +1331,8 @@ private fun SaveLocationDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 SaveLocationOptionCard(
-                    title = stringResource(R.string.save_location_default_title),
-                    description = stringResource(R.string.save_location_default_desc),
+                    title = defaultTitle,
+                    description = defaultDescription,
                     isSelected = isDefaultSelected,
                     trailingChevronWhenUnselected = false,
                     onClick = onSelectDefault,
@@ -1188,6 +1355,61 @@ private fun SaveLocationDialog(
                     text = stringResource(R.string.action_close),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+    )
+}
+
+@Composable
+private fun ClearCacheConfirmDialog(
+    sizeLabel: String,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(20.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        title = {
+            Text(
+                text = stringResource(R.string.settings_clear_cache_dialog_title),
+                style = MaterialTheme.typography.titleLarge,
+            )
+        },
+        text = {
+            Text(
+                text = stringResource(R.string.settings_clear_cache_dialog_message, sizeLabel),
+                style = MaterialTheme.typography.bodyMedium.withTabularFigures(),
+            )
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.action_cancel),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                shape = MaterialTheme.shapes.medium,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                ),
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_clear_cache_action),
+                    style = MaterialTheme.typography.labelLarge,
                 )
             }
         },

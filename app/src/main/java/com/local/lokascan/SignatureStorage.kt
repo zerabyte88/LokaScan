@@ -10,6 +10,16 @@ import android.graphics.Path
 import java.io.File
 import java.io.FileOutputStream
 
+enum class SignatureInkColor(val key: String, val argb: Int) {
+    BLACK("black", 0xFF121826.toInt()),
+    BLUE("blue", 0xFF164AA8.toInt());
+
+    companion object {
+        fun fromKey(key: String?): SignatureInkColor =
+            entries.firstOrNull { it.key.equals(key?.trim(), ignoreCase = true) } ?: BLACK
+    }
+}
+
 object SignatureStorage {
     private const val SIGNATURE_FILE_NAME = "lokascan_signature.png"
     private const val SIGNATURE_TEMP_FILE_NAME = "lokascan_signature.png.tmp"

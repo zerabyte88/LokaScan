@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class PageFilter {
     ORIGINAL,
@@ -72,6 +73,8 @@ enum class BusyTaskKind {
     REORDERING_PDF,
     COMPRESSING_PDF,
     PROTECTING_PDF,
+    UNLOCKING_PDF,
+    SPLITTING_PDF,
     SIGNING_PDF,
 }
 
@@ -108,6 +111,13 @@ data class CompressPdfTarget(
 )
 
 @Immutable
+data class SplitPdfTarget(
+    val sourceUri: Uri,
+    val displayName: String,
+    val pageCount: Int,
+)
+
+@Immutable
 data class SignPdfSession(
     val sourceUri: Uri,
     val displayName: String,
@@ -135,6 +145,7 @@ data class ScanUiState(
     val language: AppLanguage = AppLanguage.ID,
     val themeMode: AppThemeMode = AppThemeMode.AUTO,
     val saveLocation: PdfSaveLocation = PdfSaveLocation.DefaultDocuments,
+    val imageSaveLocation: ImageSaveLocation = ImageSaveLocation.DefaultPictures,
     val homeFeatures: List<HomeFeature> = DEFAULT_HOME_FEATURES,
     val recentExports: List<RecentExport> = emptyList(),
     val preferredPdfLayoutMode: PdfLayoutMode = PdfLayoutMode.STANDARD,
@@ -150,6 +161,7 @@ data class ScanUiState(
     val mergePdfItems: List<MergePdfItem>? = null,
     val reorderPdfSession: ReorderPdfSession? = null,
     val compressPdfTarget: CompressPdfTarget? = null,
+    val splitPdfTarget: SplitPdfTarget? = null,
     val signPdfSession: SignPdfSession? = null,
     val incomingSharedPdf: IncomingSharedPdf? = null,
     val incomingSharedImages: IncomingSharedImages? = null,
@@ -279,6 +291,62 @@ class ScanViewModel(
         }
     }
 
+    fun setDefaultImageSaveLocation() {
+        AppPreferences.setDefaultImageSaveLocation(getApplication())
+        _uiState.update { it.copy(imageSaveLocation = ImageSaveLocation.DefaultPictures) }
+    }
+
+    fun setCustomImageSaveLocation(treeUri: Uri, displayName: String) {
+        val uriString = treeUri.toString()
+        val fallbackLabel = localizedString(_uiState.value.language, R.string.save_location_custom_title)
+        val cleanName = displayName.trim().ifBlank { fallbackLabel }
+        AppPreferences.setCustomImageSaveLocation(getApplication(), uriString, cleanName)
+        _uiState.update {
+            it.copy(
+                imageSaveLocation = ImageSaveLocation.CustomFolder(
+                    treeUri = uriString,
+                    displayName = cleanName,
+                ),
+            )
+        }
+    }
+
+    suspend fun computeClearableCacheSizeBytes(): Long = withContext(Dispatchers.IO) {
+        val protectedPaths = collectProtectedCachePaths(_uiState.value)
+        PdfToolsEngine.computeAppCacheSizeBytes(getApplication(), protectedPaths)
+    }
+
+    suspend fun clearAppCache(): Long = withContext(Dispatchers.IO) {
+        val snapshot = _uiState.value
+        if (isAnyTaskBusy(snapshot)) return@withContext 0L
+        thumbnailCache.evictAll()
+        val protectedPaths = collectProtectedCachePaths(snapshot)
+        PdfToolsEngine.clearAppCache(getApplication(), protectedPaths)
+    }
+
+    private fun collectProtectedCachePaths(state: ScanUiState): Set<String> {
+        val uris = buildList {
+            state.pages.forEach { add(it.uri) }
+            state.sourcePdfUri?.let { add(it) }
+            state.mergePdfItems?.forEach { add(it.uri) }
+            state.reorderPdfSession?.sourceUri?.let { add(it) }
+            state.compressPdfTarget?.sourceUri?.let { add(it) }
+            state.splitPdfTarget?.sourceUri?.let { add(it) }
+            state.signPdfSession?.sourceUri?.let { add(it) }
+            state.incomingSharedPdf?.uri?.let { add(it) }
+            state.incomingSharedImages?.uris?.forEach { add(it) }
+        }
+        val protectedPaths = mutableSetOf<String>()
+        for (uri in uris) {
+            if (uri.scheme.equals("file", ignoreCase = true)) {
+                val path = uri.path?.takeIf { it.isNotBlank() } ?: continue
+                val file = File(path)
+                protectedPaths.add(runCatching { file.canonicalPath }.getOrDefault(file.absolutePath))
+            }
+        }
+        return protectedPaths
+    }
+
     fun addFeatureToHome(feature: HomeFeature) {
         val updated = addHomeFeature(_uiState.value.homeFeatures, feature, MAX_HOME_FEATURES)
         if (updated === _uiState.value.homeFeatures) return
@@ -303,6 +371,13 @@ class ScanViewModel(
     fun resetHomeFeaturesToDefault() {
         val defaults = AppPreferences.resetHomeFeatures(getApplication())
         _uiState.update { it.copy(homeFeatures = defaults) }
+    }
+
+    fun setHomeFeatures(items: List<HomeFeature>) {
+        val normalized = items.distinct().take(MAX_HOME_FEATURES)
+        if (normalized == _uiState.value.homeFeatures) return
+        AppPreferences.saveHomeFeatures(getApplication(), normalized)
+        _uiState.update { it.copy(homeFeatures = normalized) }
     }
 
     fun onScanResult(
@@ -674,6 +749,8 @@ class ScanViewModel(
         quality: PdfQuality = PdfQuality.STANDARD,
         layoutMode: PdfLayoutMode = PdfLayoutMode.STANDARD,
         watermarkText: String = "",
+        paperSize: PdfPaperSize = PdfPaperSize.A4,
+        searchablePdf: Boolean = false,
     ) {
         val snapshot = _uiState.value
         if (isAnyTaskBusy(snapshot)) return
@@ -687,6 +764,8 @@ class ScanViewModel(
             hasEdits = snapshot.hasEdits,
             layoutMode = layoutMode,
             watermarkText = sanitizedWatermark,
+            paperSize = paperSize,
+            searchablePdf = searchablePdf,
         )
         val canWatermarkSourcePdfOnly =
             snapshot.pages.isEmpty() && snapshot.sourcePdfUri != null && sanitizedWatermark.isNotBlank()
@@ -786,6 +865,8 @@ class ScanViewModel(
                                 language = lang,
                                 layoutMode = layoutMode,
                                 watermarkText = sanitizedWatermark,
+                                paperSize = paperSize,
+                                searchablePdf = searchablePdf,
                                 onPageProgress = { current, total ->
                                     _uiState.update { state ->
                                         if (state.isSavingPdf) {
@@ -979,6 +1060,8 @@ class ScanViewModel(
         val snapshot = _uiState.value
         if (isAnyTaskBusy(snapshot)) return
         val lang = snapshot.language
+        val targetSaveLocation = snapshot.imageSaveLocation
+        val locationLabel = targetSaveLocation.displayLabel()
 
         lastDeletedSnapshot = null
         _uiState.update {
@@ -997,18 +1080,21 @@ class ScanViewModel(
             val currentJob = coroutineContext[Job]
             val app = getApplication<Application>()
             val resolver = app.contentResolver
-            val picturesLocation = "${Environment.DIRECTORY_PICTURES}/LokaScan"
             val baseStem = displayNameOverride?.takeIf { it.isNotBlank() }
                 ?: resolveDisplayName(
                     resolver = resolver,
                     uri = sourcePdfUri,
                     fallback = "LokaScan_${currentTimestamp()}",
                 )
-            val createdUris = mutableListOf<Uri>()
+            val createdUris = mutableListOf<Pair<Uri, Boolean>>()
 
             fun cleanupCreatedImages() {
-                createdUris.forEach { uri ->
-                    runCatching { resolver.delete(uri, null, null) }
+                createdUris.forEach { (uri, isDocumentTree) ->
+                    if (isDocumentTree) {
+                        runCatching { DocumentsContract.deleteDocument(resolver, uri) }
+                    } else {
+                        runCatching { resolver.delete(uri, null, null) }
+                    }
                 }
                 createdUris.clear()
             }
@@ -1019,6 +1105,7 @@ class ScanViewModel(
                 }
                 coroutineContext.ensureActive()
 
+                val isCustomFolder = targetSaveLocation is ImageSaveLocation.CustomFolder
                 val totalWritten = PageImageProcessor.renderPdfPagesAsJpeg(
                     context = app,
                     sourcePdfUri = sourcePdfUri,
@@ -1039,32 +1126,19 @@ class ScanViewModel(
                             pageNumber = pageIndex + 1,
                             totalPages = totalPages,
                         )
-                        val pendingValues = ContentValues().apply {
-                            put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
-                            put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
-                            put(MediaStore.MediaColumns.RELATIVE_PATH, picturesLocation)
-                            put(MediaStore.MediaColumns.IS_PENDING, 1)
-                        }
-                        val targetUri = resolver.insert(
-                            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                            pendingValues,
-                        ) ?: throw IOException(
-                            localizedString(lang, R.string.msg_create_file_failed, picturesLocation),
+                        val (savedUri, _) = writeImageToSaveLocation(
+                            app = app,
+                            imageSaveLocation = targetSaveLocation,
+                            locationLabel = locationLabel,
+                            fileName = fileName,
+                            language = lang,
+                            checkActive = { coroutineContext.ensureActive() },
+                            writeContent = { output ->
+                                writeTo(output)
+                                output.flush()
+                            },
                         )
-                        createdUris.add(targetUri)
-
-                        resolver.openOutputStream(targetUri)?.use { output ->
-                            writeTo(output)
-                            output.flush()
-                        } ?: throw IOException(
-                            localizedString(lang, R.string.msg_open_file_failed, picturesLocation),
-                        )
-
-                        coroutineContext.ensureActive()
-                        val publishValues = ContentValues().apply {
-                            put(MediaStore.MediaColumns.IS_PENDING, 0)
-                        }
-                        resolver.update(targetUri, publishValues, null, null)
+                        createdUris.add(savedUri to isCustomFolder)
                     },
                 )
 
@@ -1084,9 +1158,24 @@ class ScanViewModel(
                             resId = R.plurals.status_pdf_images_saved_plural,
                             quantity = totalWritten,
                             totalWritten,
+                            locationLabel,
                         ),
                         statusMessageId = nextStatusMessageId(),
                         errorMessage = null,
+                    )
+                }
+            } catch (e: SaveLocationAccessException) {
+                cleanupCreatedImages()
+                _uiState.update { current ->
+                    current.copy(
+                        isExportingImage = false,
+                        busyTaskKind = BusyTaskKind.NONE,
+                        busyProgressCurrent = null,
+                        busyProgressTotal = null,
+                        errorMessage = localizedString(
+                            current.language,
+                            R.string.msg_folder_inaccessible,
+                        ),
                     )
                 }
             } catch (e: SecurityException) {
@@ -1151,6 +1240,8 @@ class ScanViewModel(
         if (pageIndex < 0) return
         val targetPage = snapshot.pages[pageIndex]
         val lang = snapshot.language
+        val targetSaveLocation = snapshot.imageSaveLocation
+        val locationLabel = targetSaveLocation.displayLabel()
 
         lastDeletedSnapshot = null
         _uiState.update {
@@ -1168,55 +1259,31 @@ class ScanViewModel(
         exportImageJob = viewModelScope.launch(Dispatchers.IO) {
             val currentJob = coroutineContext[Job]
             val app = getApplication<Application>()
-            val resolver = app.contentResolver
             val fileName = defaultJpegFileName(currentTimestamp(), pageIndex + 1)
-            val picturesLocation = "${Environment.DIRECTORY_PICTURES}/LokaScan"
-            var createdImageUri: Uri? = null
-
-            fun cleanupPartialImage() {
-                createdImageUri?.let { uri ->
-                    runCatching { resolver.delete(uri, null, null) }
-                }
-            }
 
             try {
                 coroutineContext.ensureActive()
-                val pendingValues = ContentValues().apply {
-                    put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
-                    put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
-                    put(MediaStore.MediaColumns.RELATIVE_PATH, picturesLocation)
-                    put(MediaStore.MediaColumns.IS_PENDING, 1)
-                }
-                val targetUri = resolver.insert(
-                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                    pendingValues,
-                ) ?: throw IOException(
-                    localizedString(lang, R.string.msg_create_file_failed, picturesLocation),
-                )
-                createdImageUri = targetUri
-
-                resolver.openOutputStream(targetUri)?.use { output ->
-                    coroutineContext.ensureActive()
-                    val written = PageImageProcessor.writePageAsJpegToStream(
-                        context = app,
-                        page = targetPage,
-                        outputStream = output,
-                    )
-                    if (!written) {
-                        throw IOException(localizedString(lang, R.string.msg_generic_error))
-                    }
-                    output.flush()
-                } ?: throw IOException(
-                    localizedString(lang, R.string.msg_open_file_failed, picturesLocation),
+                val (_, actualFileName) = writeImageToSaveLocation(
+                    app = app,
+                    imageSaveLocation = targetSaveLocation,
+                    locationLabel = locationLabel,
+                    fileName = fileName,
+                    language = lang,
+                    checkActive = { coroutineContext.ensureActive() },
+                    writeContent = { output ->
+                        coroutineContext.ensureActive()
+                        val written = PageImageProcessor.writePageAsJpegToStream(
+                            context = app,
+                            page = targetPage,
+                            outputStream = output,
+                        )
+                        if (!written) {
+                            throw IOException(localizedString(lang, R.string.msg_generic_error))
+                        }
+                        output.flush()
+                    },
                 )
 
-                coroutineContext.ensureActive()
-                val publishValues = ContentValues().apply {
-                    put(MediaStore.MediaColumns.IS_PENDING, 0)
-                }
-                resolver.update(targetUri, publishValues, null, null)
-
-                val actualFileName = resolveDisplayName(resolver, targetUri, fileName)
                 coroutineContext.ensureActive()
                 _uiState.update { current ->
                     current.copy(
@@ -1227,14 +1294,27 @@ class ScanViewModel(
                         statusMessage = localizedString(
                             current.language,
                             R.string.status_image_saved,
+                            locationLabel,
                             actualFileName,
                         ),
                         statusMessageId = nextStatusMessageId(),
                         errorMessage = null,
                     )
                 }
+            } catch (e: SaveLocationAccessException) {
+                _uiState.update { current ->
+                    current.copy(
+                        isExportingImage = false,
+                        busyTaskKind = BusyTaskKind.NONE,
+                        busyProgressCurrent = null,
+                        busyProgressTotal = null,
+                        errorMessage = localizedString(
+                            current.language,
+                            R.string.msg_folder_inaccessible,
+                        ),
+                    )
+                }
             } catch (e: Throwable) {
-                cleanupPartialImage()
                 if (e is CancellationException) throw e
                 _uiState.update { current ->
                     val activeLang = current.language
@@ -2495,8 +2575,14 @@ class ScanViewModel(
 
     fun hasSavedSignature(): Boolean = SignatureStorage.hasSavedSignature(getApplication())
 
-    fun saveDrawnSignature(strokes: List<List<Pair<Float, Float>>>): Boolean {
-        val bitmap = SignatureStorage.renderStrokesToBitmap(strokes) ?: return false
+    fun saveDrawnSignature(
+        strokes: List<List<Pair<Float, Float>>>,
+        inkColor: SignatureInkColor = SignatureInkColor.BLACK,
+    ): Boolean {
+        val bitmap = SignatureStorage.renderStrokesToBitmap(
+            strokes = strokes,
+            strokeColor = inkColor.argb,
+        ) ?: return false
         return try {
             val saved = SignatureStorage.saveSignatureBitmap(getApplication(), bitmap)
             if (saved) {
@@ -2513,6 +2599,311 @@ class ScanViewModel(
         } finally {
             if (!bitmap.isRecycled) {
                 bitmap.recycle()
+            }
+        }
+    }
+
+    fun defaultUnlockedPdfFileName(sourceUri: Uri, displayNameOverride: String? = null): String {
+        val originalName = displayNameOverride?.takeIf { it.isNotBlank() }
+            ?: resolvePdfDisplayName(sourceUri)
+        return defaultUnlockedPdfName(originalName, currentTimestamp())
+    }
+
+    fun defaultSplitPdfFileName(originalName: String): String =
+        defaultSplitPdfName(originalName, currentTimestamp())
+
+    fun unlockExistingPdf(
+        sourcePdfUri: Uri,
+        rawName: String,
+        password: String,
+    ) {
+        val snapshot = _uiState.value
+        if (isAnyTaskBusy(snapshot)) return
+        val lang = snapshot.language
+        if (password.isEmpty()) {
+            _uiState.update {
+                it.copy(errorMessage = localizedString(lang, R.string.protect_dialog_password_empty))
+            }
+            return
+        }
+
+        lastDeletedSnapshot = null
+        lastDeletedReorderPageSnapshot = null
+        _uiState.update {
+            it.copy(
+                busyTaskKind = BusyTaskKind.UNLOCKING_PDF,
+                busyProgressCurrent = null,
+                busyProgressTotal = null,
+                canUndoDelete = false,
+                statusMessage = null,
+                errorMessage = null,
+            )
+        }
+
+        pdfToolJob = viewModelScope.launch(Dispatchers.IO) {
+            val currentJob = coroutineContext[Job]
+            val app = getApplication<Application>()
+            val saveLocation = snapshot.saveLocation
+            val locationLabel = saveLocation.displayLabel()
+            val fileName = sanitizePdfFileName(rawName, currentTimestamp())
+            var unlockedPageCount = 0
+
+            try {
+                if (!isUriReadable(app, sourcePdfUri)) {
+                    throw PdfUnreadableException()
+                }
+                PdfToolsEngine.ensureInitialized(app)
+                val (savedUri, actualFileName) = writeDocumentToSaveLocation(
+                    app = app,
+                    saveLocation = saveLocation,
+                    locationLabel = locationLabel,
+                    fileName = fileName,
+                    mimeType = MIME_PDF,
+                    language = lang,
+                    checkActive = { coroutineContext.ensureActive() },
+                ) { output ->
+                    unlockedPageCount = try {
+                        PdfToolsEngine.unlockPdfToStream(
+                            context = app,
+                            sourceUri = sourcePdfUri,
+                            password = password,
+                            outputStream = output,
+                            language = lang,
+                            isCancelled = { !isActive },
+                        )
+                    } catch (e: SecurityException) {
+                        throw PasswordProtectedPdfException(e)
+                    }
+                    if (unlockedPageCount <= 0) {
+                        throw PdfUnreadableException()
+                    }
+                }
+
+                val updatedRecents = AppPreferences.addRecentExport(
+                    app,
+                    RecentExport(
+                        uri = savedUri.toString(),
+                        fileName = actualFileName,
+                        locationLabel = locationLabel,
+                        pageCount = unlockedPageCount.coerceAtLeast(1),
+                        savedAtMillis = System.currentTimeMillis(),
+                        mimeType = MIME_PDF,
+                    ),
+                )
+
+                coroutineContext.ensureActive()
+                _uiState.update { current ->
+                    val activeLang = current.language
+                    current.copy(
+                        recentExports = updatedRecents,
+                        busyTaskKind = BusyTaskKind.NONE,
+                        busyProgressCurrent = null,
+                        busyProgressTotal = null,
+                        statusMessage = localizedString(
+                            activeLang,
+                            R.string.status_pdf_unlocked,
+                            locationLabel,
+                            actualFileName,
+                        ),
+                        statusMessageId = nextStatusMessageId(),
+                        errorMessage = null,
+                    )
+                }
+            } catch (e: Throwable) {
+                handleDocumentSaveFailure(
+                    error = e,
+                    securityErrorResId = R.string.error_pdf_wrong_password,
+                    saveFailedResId = R.string.msg_save_pdf_failed,
+                    fallbackDetailResId = R.string.error_pdf_unreadable,
+                )
+            } finally {
+                if (pdfToolJob === currentJob) {
+                    pdfToolJob = null
+                }
+            }
+        }
+    }
+
+    fun prepareSplitPdf(uri: Uri, displayNameOverride: String? = null) {
+        val snapshot = _uiState.value
+        if (isAnyTaskBusy(snapshot)) return
+
+        lastDeletedSnapshot = null
+        lastDeletedReorderPageSnapshot = null
+        _uiState.update {
+            it.copy(
+                busyTaskKind = BusyTaskKind.LOADING_PDF,
+                busyProgressCurrent = null,
+                busyProgressTotal = null,
+                canUndoDelete = false,
+                statusMessage = null,
+                errorMessage = null,
+            )
+        }
+
+        pdfToolJob = viewModelScope.launch(Dispatchers.IO) {
+            val currentJob = coroutineContext[Job]
+            val app = getApplication<Application>()
+            try {
+                if (!isUriReadable(app, uri)) {
+                    throw PdfUnreadableException()
+                }
+                val fallback = displayNameOverride?.takeIf { it.isNotBlank() } ?: defaultPdfFileName()
+                val meta = try {
+                    PdfToolsEngine.inspectPdfMeta(app, uri, fallback)
+                } catch (e: SecurityException) {
+                    throw PasswordProtectedPdfException(e)
+                }
+                if (meta.pageCount <= 0) {
+                    throw PdfUnreadableException()
+                }
+                val resolvedName = displayNameOverride?.takeIf { it.isNotBlank() } ?: meta.displayName
+                coroutineContext.ensureActive()
+                _uiState.update { current ->
+                    current.copy(
+                        splitPdfTarget = SplitPdfTarget(
+                            sourceUri = uri,
+                            displayName = resolvedName,
+                            pageCount = meta.pageCount,
+                        ),
+                        busyTaskKind = BusyTaskKind.NONE,
+                        busyProgressCurrent = null,
+                        busyProgressTotal = null,
+                        errorMessage = null,
+                    )
+                }
+            } catch (e: Throwable) {
+                handlePdfLoadFailure(e)
+            } finally {
+                if (pdfToolJob === currentJob) {
+                    pdfToolJob = null
+                }
+            }
+        }
+    }
+
+    fun dismissSplitPdfDialog() {
+        _uiState.update { it.copy(splitPdfTarget = null) }
+    }
+
+    fun splitExistingPdf(
+        target: SplitPdfTarget,
+        rawName: String,
+        pageIndices: List<Int>,
+    ) {
+        val snapshot = _uiState.value
+        if (isAnyTaskBusy(snapshot)) return
+        val lang = snapshot.language
+        if (pageIndices.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    errorMessage = localizedString(lang, R.string.split_dialog_range_invalid, target.pageCount),
+                )
+            }
+            return
+        }
+
+        lastDeletedSnapshot = null
+        lastDeletedReorderPageSnapshot = null
+        _uiState.update {
+            it.copy(
+                splitPdfTarget = null,
+                busyTaskKind = BusyTaskKind.SPLITTING_PDF,
+                busyProgressCurrent = null,
+                busyProgressTotal = null,
+                canUndoDelete = false,
+                statusMessage = null,
+                errorMessage = null,
+            )
+        }
+
+        pdfToolJob = viewModelScope.launch(Dispatchers.IO) {
+            val currentJob = coroutineContext[Job]
+            val app = getApplication<Application>()
+            val saveLocation = snapshot.saveLocation
+            val locationLabel = saveLocation.displayLabel()
+            val fileName = sanitizePdfFileName(rawName, currentTimestamp())
+            val pagePlan = pageIndices.map { PdfPageOperation(originalPageIndex = it) }
+            var writtenPageCount = 0
+
+            try {
+                if (!isUriReadable(app, target.sourceUri)) {
+                    throw PdfUnreadableException()
+                }
+                PdfToolsEngine.ensureInitialized(app)
+                val (savedUri, actualFileName) = writeDocumentToSaveLocation(
+                    app = app,
+                    saveLocation = saveLocation,
+                    locationLabel = locationLabel,
+                    fileName = fileName,
+                    mimeType = MIME_PDF,
+                    language = lang,
+                    checkActive = { coroutineContext.ensureActive() },
+                ) { output ->
+                    writtenPageCount = try {
+                        PdfToolsEngine.reorderPdfToStream(
+                            context = app,
+                            sourceUri = target.sourceUri,
+                            pagePlan = pagePlan,
+                            outputStream = output,
+                            language = lang,
+                            onPageProgress = { current, total ->
+                                _uiState.update { state ->
+                                    if (state.busyTaskKind == BusyTaskKind.SPLITTING_PDF) {
+                                        applyProgressUpdate(state, current, total)
+                                    } else {
+                                        state
+                                    }
+                                }
+                            },
+                            isCancelled = { !isActive },
+                        )
+                    } catch (e: SecurityException) {
+                        throw PasswordProtectedPdfException(e)
+                    }
+                }
+
+                val updatedRecents = AppPreferences.addRecentExport(
+                    app,
+                    RecentExport(
+                        uri = savedUri.toString(),
+                        fileName = actualFileName,
+                        locationLabel = locationLabel,
+                        pageCount = writtenPageCount.coerceAtLeast(1),
+                        savedAtMillis = System.currentTimeMillis(),
+                        mimeType = MIME_PDF,
+                    ),
+                )
+
+                coroutineContext.ensureActive()
+                _uiState.update { current ->
+                    val activeLang = current.language
+                    current.copy(
+                        recentExports = updatedRecents,
+                        busyTaskKind = BusyTaskKind.NONE,
+                        busyProgressCurrent = null,
+                        busyProgressTotal = null,
+                        statusMessage = localizedString(
+                            activeLang,
+                            R.string.msg_saved_pdf,
+                            locationLabel,
+                            actualFileName,
+                        ),
+                        statusMessageId = nextStatusMessageId(),
+                        errorMessage = null,
+                    )
+                }
+            } catch (e: Throwable) {
+                handleDocumentSaveFailure(
+                    error = e,
+                    securityErrorResId = R.string.error_pdf_password_protected,
+                    saveFailedResId = R.string.msg_save_pdf_failed,
+                    fallbackDetailResId = R.string.error_pdf_unreadable,
+                )
+            } finally {
+                if (pdfToolJob === currentJob) {
+                    pdfToolJob = null
+                }
             }
         }
     }
@@ -3092,6 +3483,7 @@ class ScanViewModel(
     private fun pruneMissingRecentExports() {
         viewModelScope.launch(Dispatchers.IO) {
             val app = getApplication<Application>()
+            PdfToolsEngine.cleanupStaleCache(app)
             val currentItems = _uiState.value.recentExports
             if (currentItems.isEmpty()) return@launch
             val missingUris = currentItems
@@ -3228,10 +3620,109 @@ class ScanViewModel(
         }
     }
 
+    private fun writeImageToSaveLocation(
+        app: Application,
+        imageSaveLocation: ImageSaveLocation,
+        locationLabel: String,
+        fileName: String,
+        language: AppLanguage,
+        checkActive: () -> Unit,
+        writeContent: (OutputStream) -> Unit,
+    ): Pair<Uri, String> {
+        val resolver = app.contentResolver
+        var createdMediaStoreUri: Uri? = null
+        var createdDocumentUri: Uri? = null
+
+        fun cleanupPartialOutput() {
+            createdMediaStoreUri?.let { uri ->
+                runCatching { resolver.delete(uri, null, null) }
+            }
+            createdDocumentUri?.let { uri ->
+                runCatching { DocumentsContract.deleteDocument(resolver, uri) }
+            }
+        }
+
+        try {
+            val savedUri: Uri = when (imageSaveLocation) {
+                ImageSaveLocation.DefaultPictures -> {
+                    val picturesPath = "${Environment.DIRECTORY_PICTURES}/LokaScan"
+                    val pendingValues = ContentValues().apply {
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                        put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+                        put(MediaStore.MediaColumns.RELATIVE_PATH, picturesPath)
+                        put(MediaStore.MediaColumns.IS_PENDING, 1)
+                    }
+                    val targetUri = resolver.insert(
+                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                        pendingValues,
+                    ) ?: throw IOException(
+                        localizedString(language, R.string.msg_create_file_failed, locationLabel),
+                    )
+                    createdMediaStoreUri = targetUri
+
+                    val output = resolver.openOutputStream(targetUri)
+                        ?: throw IOException(
+                            localizedString(language, R.string.msg_open_file_failed, locationLabel),
+                        )
+                    output.use { writeContent(it) }
+
+                    checkActive()
+                    val publishValues = ContentValues().apply {
+                        put(MediaStore.MediaColumns.IS_PENDING, 0)
+                    }
+                    resolver.update(targetUri, publishValues, null, null)
+                    targetUri
+                }
+
+                is ImageSaveLocation.CustomFolder -> {
+                    val (createdUri, output) = try {
+                        val parsedTree = Uri.parse(imageSaveLocation.treeUri)
+                        val treeDocId = try {
+                            DocumentsContract.getTreeDocumentId(parsedTree)
+                        } catch (e: IllegalArgumentException) {
+                            throw SecurityException("Invalid tree URI", e)
+                        }
+                        val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(
+                            parsedTree,
+                            treeDocId,
+                        )
+                        val docUri = DocumentsContract.createDocument(
+                            resolver,
+                            parentDocUri,
+                            "image/jpeg",
+                            fileName,
+                        ) ?: throw SecurityException("Unable to create image in selected folder")
+                        createdDocumentUri = docUri
+
+                        val stream = resolver.openOutputStream(docUri)
+                            ?: throw IOException(
+                                localizedString(language, R.string.msg_open_file_failed, locationLabel),
+                            )
+                        docUri to stream
+                    } catch (e: SecurityException) {
+                        throw SaveLocationAccessException(e)
+                    }
+
+                    output.use { writeContent(it) }
+                    checkActive()
+                    createdUri
+                }
+            }
+
+            val actualFileName = resolveDisplayName(resolver, savedUri, fileName)
+            checkActive()
+            return savedUri to actualFileName
+        } catch (e: Throwable) {
+            cleanupPartialOutput()
+            throw e
+        }
+    }
+
     private fun restoreSessionState(application: Application): ScanUiState {
         val language = AppPreferences.getLanguage(application)
         val themeMode = AppPreferences.getThemeMode(application)
         val saveLocation = AppPreferences.getSaveLocation(application)
+        val imageSaveLocation = AppPreferences.getImageSaveLocation(application)
         val homeFeatures = AppPreferences.getHomeFeatures(application)
         val recentExports = AppPreferences.getRecentExports(application)
 
@@ -3278,6 +3769,7 @@ class ScanViewModel(
             language = language,
             themeMode = themeMode,
             saveLocation = saveLocation,
+            imageSaveLocation = imageSaveLocation,
             homeFeatures = homeFeatures,
             recentExports = recentExports,
             preferredPdfLayoutMode = restoredLayoutMode,
@@ -3391,10 +3883,14 @@ fun shouldCopySourcePdf(
     hasEdits: Boolean,
     layoutMode: PdfLayoutMode,
     watermarkText: String,
+    paperSize: PdfPaperSize = PdfPaperSize.A4,
+    searchablePdf: Boolean = false,
 ): Boolean {
     if (!hasSourcePdf) return false
     if (layoutMode != PdfLayoutMode.STANDARD) return false
     if (watermarkText.isNotBlank()) return false
+    if (paperSize != PdfPaperSize.A4) return false
+    if (searchablePdf) return false
     return !hasPages || (quality == PdfQuality.STANDARD && !hasEdits)
 }
 

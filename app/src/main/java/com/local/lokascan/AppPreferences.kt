@@ -31,6 +31,7 @@ enum class AppThemeMode(val key: String) {
 }
 
 const val DEFAULT_SAVE_LOCATION_LABEL = "Documents/LokaScan"
+const val DEFAULT_IMAGE_SAVE_LOCATION_LABEL = "Pictures/LokaScan"
 const val MAX_RECENT_EXPORTS = 50
 const val MAX_HOME_FEATURES = 8
 private const val RECENT_EXPORTS_CHARSET = "UTF-8"
@@ -46,7 +47,9 @@ enum class HomeFeature(val key: String) {
     COMPRESS_PDF("compress_pdf"),
     PDF_TO_WORD("pdf_to_word"),
     PROTECT_PDF("protect_pdf"),
-    SIGN_PDF("sign_pdf");
+    SIGN_PDF("sign_pdf"),
+    UNLOCK_PDF("unlock_pdf"),
+    SPLIT_PDF("split_pdf");
 
     companion object {
         fun fromKey(key: String?): HomeFeature? =
@@ -103,6 +106,33 @@ fun moveHomeFeature(
     return mutable.toList()
 }
 
+fun reorderHomeFeature(
+    existing: List<HomeFeature>,
+    fromIndex: Int,
+    toIndex: Int,
+): List<HomeFeature> {
+    if (existing.isEmpty()) return existing
+    if (fromIndex !in existing.indices) return existing
+    val clampedTarget = toIndex.coerceIn(0, existing.lastIndex)
+    if (fromIndex == clampedTarget) return existing
+    val mutable = existing.toMutableList()
+    mutable.add(clampedTarget, mutable.removeAt(fromIndex))
+    return mutable.toList()
+}
+
+fun insertHomeFeatureAt(
+    existing: List<HomeFeature>,
+    feature: HomeFeature,
+    targetIndex: Int?,
+    maxItems: Int = MAX_HOME_FEATURES,
+): List<HomeFeature> {
+    if (maxItems <= 0 || feature in existing || existing.size >= maxItems) return existing
+    val mutable = existing.toMutableList()
+    val insertAt = (targetIndex ?: mutable.size).coerceIn(0, mutable.size)
+    mutable.add(insertAt, feature)
+    return mutable.toList()
+}
+
 @Immutable
 data class RecentExport(
     val uri: String,
@@ -131,6 +161,18 @@ fun prependRecentExport(
                 add(item)
             }
         }
+    }
+}
+
+fun filterRecentExports(
+    items: List<RecentExport>,
+    query: String,
+): List<RecentExport> {
+    val trimmed = query.trim()
+    if (trimmed.isEmpty()) return items
+    return items.filter { item ->
+        item.fileName.contains(trimmed, ignoreCase = true) ||
+            item.locationLabel.contains(trimmed, ignoreCase = true)
     }
 }
 
@@ -196,6 +238,17 @@ fun PdfSaveLocation.displayLabel(): String = when (this) {
     is PdfSaveLocation.CustomFolder -> displayName.ifBlank { DEFAULT_SAVE_LOCATION_LABEL }
 }
 
+@Immutable
+sealed interface ImageSaveLocation {
+    data object DefaultPictures : ImageSaveLocation
+    data class CustomFolder(val treeUri: String, val displayName: String) : ImageSaveLocation
+}
+
+fun ImageSaveLocation.displayLabel(): String = when (this) {
+    ImageSaveLocation.DefaultPictures -> DEFAULT_IMAGE_SAVE_LOCATION_LABEL
+    is ImageSaveLocation.CustomFolder -> displayName.ifBlank { DEFAULT_IMAGE_SAVE_LOCATION_LABEL }
+}
+
 fun formatTreeDocumentLabel(
     treeDocumentId: String?,
     language: AppLanguage = AppLanguage.EN,
@@ -223,6 +276,8 @@ object AppPreferences {
     private const val KEY_THEME_MODE = "app_theme_mode"
     private const val KEY_SAVE_LOCATION_URI = "pdf_save_location_uri"
     private const val KEY_SAVE_LOCATION_NAME = "pdf_save_location_name"
+    private const val KEY_IMAGE_SAVE_LOCATION_URI = "image_save_location_uri"
+    private const val KEY_IMAGE_SAVE_LOCATION_NAME = "image_save_location_name"
     private const val KEY_RECENT_EXPORTS = "recent_exports"
     private const val KEY_HOME_FEATURES = "home_features"
 
@@ -283,6 +338,41 @@ object AppPreferences {
             .edit()
             .putString(KEY_SAVE_LOCATION_URI, cleanUri)
             .putString(KEY_SAVE_LOCATION_NAME, cleanName)
+            .apply()
+    }
+
+    fun getImageSaveLocation(context: Context): ImageSaveLocation {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val treeUri = prefs.getString(KEY_IMAGE_SAVE_LOCATION_URI, null)?.trim().orEmpty()
+        if (treeUri.isEmpty()) return ImageSaveLocation.DefaultPictures
+        val fallbackLabel = createLocalizedContext(context, getLanguage(context))
+            .getString(R.string.fallback_folder_label)
+        val displayName = prefs.getString(KEY_IMAGE_SAVE_LOCATION_NAME, null)?.trim().orEmpty()
+            .ifBlank { fallbackLabel }
+        return ImageSaveLocation.CustomFolder(treeUri = treeUri, displayName = displayName)
+    }
+
+    fun setDefaultImageSaveLocation(context: Context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_IMAGE_SAVE_LOCATION_URI)
+            .remove(KEY_IMAGE_SAVE_LOCATION_NAME)
+            .apply()
+    }
+
+    fun setCustomImageSaveLocation(context: Context, treeUri: String, displayName: String) {
+        val cleanUri = treeUri.trim()
+        if (cleanUri.isEmpty()) {
+            setDefaultImageSaveLocation(context)
+            return
+        }
+        val fallbackLabel = createLocalizedContext(context, getLanguage(context))
+            .getString(R.string.fallback_folder_label)
+        val cleanName = displayName.trim().ifBlank { fallbackLabel }
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_IMAGE_SAVE_LOCATION_URI, cleanUri)
+            .putString(KEY_IMAGE_SAVE_LOCATION_NAME, cleanName)
             .apply()
     }
 
