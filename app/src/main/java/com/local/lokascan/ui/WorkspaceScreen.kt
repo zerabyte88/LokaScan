@@ -3,6 +3,10 @@ package com.local.lokascan.ui
 import android.content.Context
 import android.net.Uri
 import android.util.LruCache
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -42,6 +46,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -93,6 +98,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -154,6 +160,7 @@ import com.local.lokascan.removeHomeFeature
 import com.local.lokascan.reorderHomeFeature
 import com.local.lokascan.replaceHomeFeatureAt
 import com.local.lokascan.ui.theme.LokaMonoTabularStyle
+import com.local.lokascan.ui.theme.LokaScanEasing
 import com.local.lokascan.ui.theme.LokaTheme
 import com.local.lokascan.ui.theme.withTabularFigures
 import java.time.Instant
@@ -675,16 +682,18 @@ fun AllFeaturesScreen(
     var availableZoneBounds by remember { mutableStateOf<Rect?>(null) }
     val pinnedTileBounds = remember { mutableStateMapOf<HomeFeature, Rect>() }
     val availableTileBounds = remember { mutableStateMapOf<HomeFeature, Rect>() }
-    var showLimitReachedHint by remember { mutableStateOf(false) }
+    var limitHintTriggerId by remember { mutableIntStateOf(0) }
+    var showLimitHintPopup by remember { mutableStateOf(false) }
 
     val latestPinned by rememberUpdatedState(pinnedFeatures)
     val latestOnUpdatePinned by rememberUpdatedState(onUpdatePinnedFeatures)
     val latestIsBusy by rememberUpdatedState(isBusy)
 
-    LaunchedEffect(showLimitReachedHint) {
-        if (showLimitReachedHint) {
-            delay(2200L)
-            showLimitReachedHint = false
+    LaunchedEffect(limitHintTriggerId) {
+        if (limitHintTriggerId > 0) {
+            showLimitHintPopup = true
+            delay(1600L)
+            showLimitHintPopup = false
         }
     }
 
@@ -698,12 +707,9 @@ fun AllFeaturesScreen(
     val hoveringPinnedToAdd = draggingAvailable &&
         currentDrag?.hoverZone == FeatureDragZone.PINNED &&
         pinnedFeatures.size < MAX_HOME_FEATURES
-    val hoveringPinnedAtLimitNoTile = draggingAvailable &&
-        currentDrag?.hoverZone == FeatureDragZone.PINNED &&
-        currentDrag.hoverTargetFeature == null &&
-        pinnedFeatures.size >= MAX_HOME_FEATURES
     val hoveringAvailableToRemove = draggingPinned &&
         currentDrag?.hoverZone == FeatureDragZone.AVAILABLE
+    val tileGapTolerancePx = with(density) { 4.dp.toPx() }
 
     fun startTileDrag(
         feature: HomeFeature,
@@ -736,7 +742,15 @@ fun AllFeaturesScreen(
         val currentPinned = latestPinned
         val hitPinnedEntry = pinnedTileBounds.entries.firstOrNull { (feature, rect) ->
             feature in currentPinned && rect.contains(nextPos)
-        }
+        } ?: pinnedTileBounds.entries
+            .filter { (feature, rect) ->
+                feature in currentPinned && rect.inflate(tileGapTolerancePx).contains(nextPos)
+            }
+            .minByOrNull { (_, rect) ->
+                val dx = nextPos.x - rect.center.x
+                val dy = nextPos.y - rect.center.y
+                dx * dx + dy * dy
+            }
         val (nextZone, nextTarget) = when {
             hitPinnedEntry != null -> FeatureDragZone.PINNED to hitPinnedEntry.key
             pinnedZoneBounds?.contains(nextPos) == true -> FeatureDragZone.PINNED to null
@@ -800,7 +814,7 @@ fun AllFeaturesScreen(
                     }
 
                     else -> {
-                        showLimitReachedHint = true
+                        limitHintTriggerId += 1
                     }
                 }
             }
@@ -1012,31 +1026,15 @@ fun AllFeaturesScreen(
                                     }
                                 }
 
-                                // Subtle inline divider inside the single card
-                                val dividerLineColor = when {
-                                    hoveringAvailableToRemove || showLimitReachedHint || hoveringPinnedAtLimitNoTile ->
-                                        MaterialTheme.colorScheme.error.copy(alpha = 0.40f)
-                                    hoveringPinnedToAdd || hoveringPinnedToSwap ->
-                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                                    else -> lokaColors.hairline
-                                }
-                                val dividerBandColor = when {
-                                    hoveringAvailableToRemove ->
-                                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.70f)
-                                    hoveringPinnedToAdd || hoveringPinnedToSwap ->
-                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.60f)
-                                    showLimitReachedHint || hoveringPinnedAtLimitNoTile ->
-                                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
-                                    else -> lokaColors.raised
-                                }
+                                // Static inline divider inside the single card
                                 HorizontalDivider(
                                     thickness = 1.dp,
-                                    color = dividerLineColor,
+                                    color = lokaColors.hairline,
                                 )
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(dividerBandColor)
+                                        .background(lokaColors.raised)
                                         .padding(horizontal = 12.dp, vertical = 7.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1048,38 +1046,15 @@ fun AllFeaturesScreen(
                                             MAX_HOME_FEATURES,
                                         ),
                                         style = MaterialTheme.typography.labelMedium.withTabularFigures(),
-                                        color = if (hoveringAvailableToRemove) {
-                                            MaterialTheme.colorScheme.onErrorContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.primary
-                                        },
+                                        color = MaterialTheme.colorScheme.primary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Spacer(modifier = Modifier.weight(1f))
-                                    val rightLabelText = when {
-                                        hoveringAvailableToRemove ->
-                                            stringResource(R.string.features_drop_to_remove)
-                                        hoveringPinnedToSwap ->
-                                            stringResource(R.string.features_drop_to_swap)
-                                        hoveringPinnedToAdd ->
-                                            stringResource(R.string.features_drop_to_add)
-                                        showLimitReachedHint || hoveringPinnedAtLimitNoTile ->
-                                            stringResource(R.string.features_limit_reached, MAX_HOME_FEATURES)
-                                        else ->
-                                            stringResource(R.string.features_available_section)
-                                    }
-                                    val rightLabelColor = when {
-                                        hoveringAvailableToRemove || showLimitReachedHint || hoveringPinnedAtLimitNoTile ->
-                                            MaterialTheme.colorScheme.error
-                                        hoveringPinnedToSwap || hoveringPinnedToAdd ->
-                                            MaterialTheme.colorScheme.primary
-                                        else -> lokaColors.muted
-                                    }
                                     Text(
-                                        text = rightLabelText,
-                                        style = MaterialTheme.typography.labelSmall.withTabularFigures(),
-                                        color = rightLabelColor,
+                                        text = stringResource(R.string.features_available_section),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = lokaColors.muted,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -1225,6 +1200,37 @@ fun AllFeaturesScreen(
                                 feature = currentDrag.feature,
                                 isMutedStyle = false,
                                 isRemoving = isRemovingGhost,
+                            )
+                        }
+                    }
+
+                    // Bottom floating fade pill when Home limit (8/8) blocks adding on drop
+                    AnimatedVisibility(
+                        visible = showLimitHintPopup,
+                        enter = fadeIn(
+                            animationSpec = tween(durationMillis = 180, easing = LokaScanEasing),
+                        ),
+                        exit = fadeOut(
+                            animationSpec = tween(durationMillis = 160, easing = LokaScanEasing),
+                        ),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 24.dp, vertical = 20.dp)
+                            .zIndex(12f),
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.inverseSurface,
+                            contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                            shadowElevation = 4.dp,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.features_limit_reached, MAX_HOME_FEATURES),
+                                style = MaterialTheme.typography.bodySmall.withTabularFigures(),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                             )
                         }
                     }

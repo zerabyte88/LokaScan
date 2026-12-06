@@ -5,7 +5,7 @@
 
   **Aplikasi pemindai dokumen dan pengolah PDF offline untuk Android tanpa akses internet.**
 
-  [![Version](https://img.shields.io/badge/Version-v1.6.1-1D5FD6.svg?style=flat-square)](https://github.com/zerabyte88/LokaScan/releases)
+  [![Version](https://img.shields.io/badge/Version-v1.6.2-1D5FD6.svg?style=flat-square)](https://github.com/zerabyte88/LokaScan/releases)
   [![Platform](https://img.shields.io/badge/Platform-Android%2010%2B-10b981.svg?style=flat-square&logo=android&logoColor=white)](https://github.com/zerabyte88/LokaScan/releases)
   [![Architecture](https://img.shields.io/badge/Arch-arm64--v8a-8b5cf6.svg?style=flat-square&logo=arm&logoColor=white)](https://github.com/zerabyte88/LokaScan/releases)
   [![Engine](https://img.shields.io/badge/Engine-Kotlin%20%7C%20Jetpack%20Compose-6366f1.svg?style=flat-square)](https://github.com/zerabyte88/LokaScan/releases)
@@ -150,7 +150,7 @@ Workflow [`.github/workflows/android-build.yml`](.github/workflows/android-build
 
 #### Signed Release APK (Pre-release)
 
-Pada `push` (`main`, `master`, `v*`) dan `workflow_dispatch`, CI membuild release APK bertanda tangan (`LokaScan-v1.6.1-arm64-v8a.apk` dan `.sha256`), mengunggahnya sebagai `lokascan-release-apk`, dan mempublikasikannya ke **GitHub Releases** sebagai **pre-release** (tidak ditandai sebagai Latest) jika keempat secret repositori berikut terisi:
+Pada `push` (`main`, `master`, `v*`) dan `workflow_dispatch`, CI membuild release APK bertanda tangan (`LokaScan-v1.6.2-arm64-v8a.apk` dan `.sha256`), mengunggahnya sebagai `lokascan-release-apk`, dan mempublikasikannya ke **GitHub Releases** sebagai **pre-release** (tidak ditandai sebagai Latest) jika keempat secret repositori berikut terisi:
 
 <div align="center">
 
