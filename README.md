@@ -12,6 +12,8 @@
   [![License](https://img.shields.io/badge/License-MIT-f59e0b.svg?style=flat-square&logo=open-source-initiative&logoColor=white)](LICENSE)
 
   [Download APK](https://github.com/zerabyte88/LokaScan/releases) • [Features](#features) • [Privacy](#privacy) • [Tech Stack](#tech-stack) • [Permissions](#permissions) • [Build](#build-from-source) • [License](#license)
+
+  **English** | [Bahasa Indonesia](README.id.md)
 </div>
 
 ---

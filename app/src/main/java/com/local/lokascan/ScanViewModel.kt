@@ -2846,7 +2846,6 @@ class ScanViewModel(
                             sourceUri = target.sourceUri,
                             pagePlan = pagePlan,
                             outputStream = output,
-                            language = lang,
                             onPageProgress = { current, total ->
                                 _uiState.update { state ->
                                     if (state.busyTaskKind == BusyTaskKind.SPLITTING_PDF) {
