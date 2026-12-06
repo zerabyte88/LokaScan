@@ -1134,6 +1134,24 @@ class ScanViewModelTest {
             insertedAtMiddle,
             insertHomeFeatureAt(insertedAtMiddle, HomeFeature.WATERMARK, targetIndex = 0, maxItems = insertedAtMiddle.size),
         )
+
+        val resolvedAvailable = resolveAvailableFeatures(
+            pinned = DEFAULT_HOME_FEATURES,
+            savedOrder = listOf(HomeFeature.SPLIT_PDF, HomeFeature.UNLOCK_PDF, HomeFeature.WATERMARK),
+        )
+        assertEquals(
+            listOf(
+                HomeFeature.SPLIT_PDF,
+                HomeFeature.UNLOCK_PDF,
+                HomeFeature.PROTECT_PDF,
+                HomeFeature.SIGN_PDF,
+            ),
+            resolvedAvailable,
+        )
+        assertEquals(
+            listOf(HomeFeature.SPLIT_PDF, HomeFeature.UNLOCK_PDF),
+            decodeFeatureOrder(encodeFeatureOrder(listOf(HomeFeature.SPLIT_PDF, HomeFeature.UNLOCK_PDF, HomeFeature.SPLIT_PDF))),
+        )
     }
 
     @Test

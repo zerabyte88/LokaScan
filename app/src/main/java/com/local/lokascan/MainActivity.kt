@@ -861,9 +861,13 @@ private fun LokaScanApp(
                 ActiveScreen.ALL_FEATURES -> {
                     AllFeaturesScreen(
                         pinnedFeatures = uiState.homeFeatures,
+                        availableFeatures = resolveAvailableFeatures(
+                            pinned = uiState.homeFeatures,
+                            savedOrder = uiState.hiddenFeaturesOrder,
+                        ),
                         isBusy = isBusy,
                         onFeatureClick = handleFeatureClick,
-                        onUpdatePinnedFeatures = viewModel::setHomeFeatures,
+                        onUpdateFeatureLayout = viewModel::setFeatureLayout,
                         onResetFeatures = viewModel::resetHomeFeaturesToDefault,
                         onBack = { showAllFeatures = false },
                         bannerContent = sharedBanners,

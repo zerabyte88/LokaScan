@@ -58,6 +58,27 @@ enum class HomeFeature(val key: String) {
 }
 
 val DEFAULT_HOME_FEATURES: List<HomeFeature> = HomeFeature.entries.take(MAX_HOME_FEATURES)
+val DEFAULT_AVAILABLE_FEATURES: List<HomeFeature> = HomeFeature.entries.drop(MAX_HOME_FEATURES)
+
+fun resolveAvailableFeatures(
+    pinned: List<HomeFeature>,
+    savedOrder: List<HomeFeature>,
+): List<HomeFeature> {
+    val pinnedSet = pinned.toSet()
+    val ordered = savedOrder.filter { it !in pinnedSet }.distinct()
+    val remaining = HomeFeature.entries.filter { it !in pinnedSet && it !in ordered }
+    return ordered + remaining
+}
+
+fun encodeFeatureOrder(items: List<HomeFeature>): String =
+    items.distinct().joinToString(separator = ",") { it.key }
+
+fun decodeFeatureOrder(raw: String?): List<HomeFeature> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return raw.split(",")
+        .mapNotNull { HomeFeature.fromKey(it) }
+        .distinct()
+}
 
 fun encodeHomeFeatures(items: List<HomeFeature>): String {
     val deduped = items.distinct().take(MAX_HOME_FEATURES)
@@ -294,6 +315,7 @@ object AppPreferences {
     private const val KEY_IMAGE_SAVE_LOCATION_NAME = "image_save_location_name"
     private const val KEY_RECENT_EXPORTS = "recent_exports"
     private const val KEY_HOME_FEATURES = "home_features"
+    private const val KEY_HIDDEN_FEATURES_ORDER = "hidden_features_order"
 
     fun getLanguage(context: Context): AppLanguage {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -445,8 +467,28 @@ object AppPreferences {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .remove(KEY_HOME_FEATURES)
+            .remove(KEY_HIDDEN_FEATURES_ORDER)
             .apply()
         return DEFAULT_HOME_FEATURES
+    }
+
+    fun getHiddenFeaturesOrder(context: Context): List<HomeFeature> {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return decodeFeatureOrder(prefs.getString(KEY_HIDDEN_FEATURES_ORDER, null))
+    }
+
+    fun saveHiddenFeaturesOrder(context: Context, items: List<HomeFeature>) {
+        val encoded = encodeFeatureOrder(items)
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .apply {
+                if (encoded.isEmpty()) {
+                    remove(KEY_HIDDEN_FEATURES_ORDER)
+                } else {
+                    putString(KEY_HIDDEN_FEATURES_ORDER, encoded)
+                }
+            }
+            .apply()
     }
 
     fun createLocalizedContext(base: Context, language: AppLanguage): Context {

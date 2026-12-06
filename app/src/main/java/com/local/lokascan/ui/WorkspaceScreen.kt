@@ -3,7 +3,6 @@ package com.local.lokascan.ui
 import android.content.Context
 import android.net.Uri
 import android.util.LruCache
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -143,6 +142,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.local.lokascan.DEFAULT_AVAILABLE_FEATURES
 import com.local.lokascan.DEFAULT_HOME_FEATURES
 import com.local.lokascan.HomeFeature
 import com.local.lokascan.MAX_HOME_FEATURES
@@ -660,9 +660,10 @@ private data class ActiveFeatureDrag(
 @Composable
 fun AllFeaturesScreen(
     pinnedFeatures: List<HomeFeature>,
+    availableFeatures: List<HomeFeature>,
     isBusy: Boolean,
     onFeatureClick: (HomeFeature) -> Unit,
-    onUpdatePinnedFeatures: (List<HomeFeature>) -> Unit,
+    onUpdateFeatureLayout: (List<HomeFeature>, List<HomeFeature>) -> Unit,
     onResetFeatures: () -> Unit,
     onBack: () -> Unit,
     bannerContent: @Composable () -> Unit,
@@ -671,10 +672,8 @@ fun AllFeaturesScreen(
     val lokaColors = LokaTheme.colors
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
-    val availableFeatures = remember(pinnedFeatures) {
-        HomeFeature.entries.filterNot { it in pinnedFeatures }
-    }
-    val showReset = pinnedFeatures != DEFAULT_HOME_FEATURES
+    val showReset = pinnedFeatures != DEFAULT_HOME_FEATURES ||
+        availableFeatures != DEFAULT_AVAILABLE_FEATURES
 
     var activeDrag by remember { mutableStateOf<ActiveFeatureDrag?>(null) }
     var workspaceRootPos by remember { mutableStateOf(Offset.Zero) }
@@ -686,7 +685,8 @@ fun AllFeaturesScreen(
     var showLimitHintPopup by remember { mutableStateOf(false) }
 
     val latestPinned by rememberUpdatedState(pinnedFeatures)
-    val latestOnUpdatePinned by rememberUpdatedState(onUpdatePinnedFeatures)
+    val latestAvailable by rememberUpdatedState(availableFeatures)
+    val latestOnUpdateLayout by rememberUpdatedState(onUpdateFeatureLayout)
     val latestIsBusy by rememberUpdatedState(isBusy)
 
     LaunchedEffect(limitHintTriggerId) {
@@ -736,23 +736,38 @@ fun AllFeaturesScreen(
         )
     }
 
+    fun findHitTile(
+        boundsMap: Map<HomeFeature, Rect>,
+        validFeatures: List<HomeFeature>,
+        pos: Offset,
+    ): HomeFeature? {
+        boundsMap.entries.firstOrNull { (feature, rect) ->
+            feature in validFeatures && rect.contains(pos)
+        }?.let { return it.key }
+        return boundsMap.entries
+            .filter { (feature, rect) ->
+                feature in validFeatures && rect.inflate(tileGapTolerancePx).contains(pos)
+            }
+            .minByOrNull { (_, rect) ->
+                val dx = pos.x - rect.center.x
+                val dy = pos.y - rect.center.y
+                dx * dx + dy * dy
+            }
+            ?.key
+    }
+
     fun updateTileDrag(dragAmount: Offset) {
         val drag = activeDrag ?: return
         val nextPos = drag.pointerRootPos + dragAmount
-        val currentPinned = latestPinned
-        val hitPinnedEntry = pinnedTileBounds.entries.firstOrNull { (feature, rect) ->
-            feature in currentPinned && rect.contains(nextPos)
-        } ?: pinnedTileBounds.entries
-            .filter { (feature, rect) ->
-                feature in currentPinned && rect.inflate(tileGapTolerancePx).contains(nextPos)
-            }
-            .minByOrNull { (_, rect) ->
-                val dx = nextPos.x - rect.center.x
-                val dy = nextPos.y - rect.center.y
-                dx * dx + dy * dy
-            }
+        val hitPinned = findHitTile(pinnedTileBounds, latestPinned, nextPos)
+        val hitAvailable = if (hitPinned == null) {
+            findHitTile(availableTileBounds, latestAvailable, nextPos)
+        } else {
+            null
+        }
         val (nextZone, nextTarget) = when {
-            hitPinnedEntry != null -> FeatureDragZone.PINNED to hitPinnedEntry.key
+            hitPinned != null -> FeatureDragZone.PINNED to hitPinned
+            hitAvailable != null -> FeatureDragZone.AVAILABLE to hitAvailable
             pinnedZoneBounds?.contains(nextPos) == true -> FeatureDragZone.PINNED to null
             pinnedZoneBounds != null && nextPos.y < pinnedZoneBounds!!.top -> FeatureDragZone.PINNED to null
             availableZoneBounds?.contains(nextPos) == true -> FeatureDragZone.AVAILABLE to null
@@ -771,12 +786,22 @@ fun AllFeaturesScreen(
         val drag = activeDrag ?: return
         activeDrag = null
         val currentPinned = latestPinned
+        val currentAvailable = latestAvailable
         when {
             drag.fromZone == FeatureDragZone.PINNED &&
                 drag.hoverZone == FeatureDragZone.AVAILABLE -> {
-                val updated = removeHomeFeature(currentPinned, drag.feature)
-                if (updated != currentPinned) {
-                    latestOnUpdatePinned(updated)
+                val updatedPinned = removeHomeFeature(currentPinned, drag.feature)
+                if (updatedPinned != currentPinned) {
+                    val targetIdx = drag.hoverTargetFeature?.let { target ->
+                        currentAvailable.indexOf(target).takeIf { it >= 0 }
+                    }
+                    val updatedAvailable = insertHomeFeatureAt(
+                        existing = currentAvailable,
+                        feature = drag.feature,
+                        targetIndex = targetIdx,
+                        maxItems = HomeFeature.entries.size,
+                    )
+                    latestOnUpdateLayout(updatedPinned, updatedAvailable)
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 }
             }
@@ -788,27 +813,37 @@ fun AllFeaturesScreen(
                 }
                 when {
                     currentPinned.size < MAX_HOME_FEATURES -> {
-                        val updated = insertHomeFeatureAt(
+                        val updatedPinned = insertHomeFeatureAt(
                             existing = currentPinned,
                             feature = drag.feature,
                             targetIndex = targetIdx,
                             maxItems = MAX_HOME_FEATURES,
                         )
-                        if (updated != currentPinned) {
-                            latestOnUpdatePinned(updated)
+                        if (updatedPinned != currentPinned) {
+                            val updatedAvailable = removeHomeFeature(currentAvailable, drag.feature)
+                            latestOnUpdateLayout(updatedPinned, updatedAvailable)
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         }
                     }
 
                     targetIdx != null -> {
-                        val updated = replaceHomeFeatureAt(
+                        val replacedFeature = currentPinned[targetIdx]
+                        val updatedPinned = replaceHomeFeatureAt(
                             existing = currentPinned,
                             feature = drag.feature,
                             targetIndex = targetIdx,
                             maxItems = MAX_HOME_FEATURES,
                         )
-                        if (updated != currentPinned) {
-                            latestOnUpdatePinned(updated)
+                        if (updatedPinned != currentPinned) {
+                            val sourceAvailIdx = currentAvailable.indexOf(drag.feature)
+                            val updatedAvailable = if (sourceAvailIdx >= 0) {
+                                currentAvailable.toMutableList().apply {
+                                    this[sourceAvailIdx] = replacedFeature
+                                }.toList()
+                            } else {
+                                removeHomeFeature(currentAvailable, drag.feature) + replacedFeature
+                            }
+                            latestOnUpdateLayout(updatedPinned, updatedAvailable)
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         }
                     }
@@ -826,9 +861,25 @@ fun AllFeaturesScreen(
                     val fromIdx = currentPinned.indexOf(drag.feature)
                     val toIdx = currentPinned.indexOf(target)
                     if (fromIdx >= 0 && toIdx >= 0) {
-                        val updated = reorderHomeFeature(currentPinned, fromIdx, toIdx)
-                        if (updated != currentPinned) {
-                            latestOnUpdatePinned(updated)
+                        val updatedPinned = reorderHomeFeature(currentPinned, fromIdx, toIdx)
+                        if (updatedPinned != currentPinned) {
+                            latestOnUpdateLayout(updatedPinned, currentAvailable)
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                    }
+                }
+            }
+
+            drag.fromZone == FeatureDragZone.AVAILABLE &&
+                drag.hoverZone == FeatureDragZone.AVAILABLE -> {
+                val target = drag.hoverTargetFeature
+                if (target != null && target != drag.feature) {
+                    val fromIdx = currentAvailable.indexOf(drag.feature)
+                    val toIdx = currentAvailable.indexOf(target)
+                    if (fromIdx >= 0 && toIdx >= 0) {
+                        val updatedAvailable = reorderHomeFeature(currentAvailable, fromIdx, toIdx)
+                        if (updatedAvailable != currentAvailable) {
+                            latestOnUpdateLayout(currentPinned, updatedAvailable)
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         }
                     }
@@ -1114,7 +1165,10 @@ fun AllFeaturesScreen(
                                                                 enabled = !isBusy,
                                                                 isAnyDragActive = currentDrag != null,
                                                                 isDraggedSource = currentDrag?.feature == feature,
-                                                                isDropTarget = false,
+                                                                isDropTarget = currentDrag != null &&
+                                                                    currentDrag.hoverZone == FeatureDragZone.AVAILABLE &&
+                                                                    currentDrag.hoverTargetFeature == feature &&
+                                                                    currentDrag.feature != feature,
                                                                 onClick = {
                                                                     if (!latestIsBusy && activeDrag == null) {
                                                                         onFeatureClick(feature)
@@ -1205,7 +1259,7 @@ fun AllFeaturesScreen(
                     }
 
                     // Bottom floating fade pill when Home limit (8/8) blocks adding on drop
-                    AnimatedVisibility(
+                    androidx.compose.animation.AnimatedVisibility(
                         visible = showLimitHintPopup,
                         enter = fadeIn(
                             animationSpec = tween(durationMillis = 180, easing = LokaScanEasing),

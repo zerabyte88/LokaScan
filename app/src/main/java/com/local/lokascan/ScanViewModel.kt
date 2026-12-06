@@ -147,6 +147,7 @@ data class ScanUiState(
     val saveLocation: PdfSaveLocation = PdfSaveLocation.DefaultDocuments,
     val imageSaveLocation: ImageSaveLocation = ImageSaveLocation.DefaultPictures,
     val homeFeatures: List<HomeFeature> = DEFAULT_HOME_FEATURES,
+    val hiddenFeaturesOrder: List<HomeFeature> = emptyList(),
     val recentExports: List<RecentExport> = emptyList(),
     val preferredPdfLayoutMode: PdfLayoutMode = PdfLayoutMode.STANDARD,
     val pages: List<ScannedPage> = emptyList(),
@@ -370,7 +371,12 @@ class ScanViewModel(
 
     fun resetHomeFeaturesToDefault() {
         val defaults = AppPreferences.resetHomeFeatures(getApplication())
-        _uiState.update { it.copy(homeFeatures = defaults) }
+        _uiState.update {
+            it.copy(
+                homeFeatures = defaults,
+                hiddenFeaturesOrder = emptyList(),
+            )
+        }
     }
 
     fun setHomeFeatures(items: List<HomeFeature>) {
@@ -378,6 +384,25 @@ class ScanViewModel(
         if (normalized == _uiState.value.homeFeatures) return
         AppPreferences.saveHomeFeatures(getApplication(), normalized)
         _uiState.update { it.copy(homeFeatures = normalized) }
+    }
+
+    fun setFeatureLayout(
+        pinned: List<HomeFeature>,
+        available: List<HomeFeature>,
+    ) {
+        val normalizedPinned = pinned.distinct().take(MAX_HOME_FEATURES)
+        val normalizedAvailable = resolveAvailableFeatures(normalizedPinned, available)
+        val current = _uiState.value
+        val currentAvailable = resolveAvailableFeatures(current.homeFeatures, current.hiddenFeaturesOrder)
+        if (normalizedPinned == current.homeFeatures && normalizedAvailable == currentAvailable) return
+        AppPreferences.saveHomeFeatures(getApplication(), normalizedPinned)
+        AppPreferences.saveHiddenFeaturesOrder(getApplication(), normalizedAvailable)
+        _uiState.update {
+            it.copy(
+                homeFeatures = normalizedPinned,
+                hiddenFeaturesOrder = normalizedAvailable,
+            )
+        }
     }
 
     fun onScanResult(
@@ -3723,6 +3748,7 @@ class ScanViewModel(
         val saveLocation = AppPreferences.getSaveLocation(application)
         val imageSaveLocation = AppPreferences.getImageSaveLocation(application)
         val homeFeatures = AppPreferences.getHomeFeatures(application)
+        val hiddenFeaturesOrder = AppPreferences.getHiddenFeaturesOrder(application)
         val recentExports = AppPreferences.getRecentExports(application)
 
         val savedRecords = deserializePageRecords(
@@ -3770,6 +3796,7 @@ class ScanViewModel(
             saveLocation = saveLocation,
             imageSaveLocation = imageSaveLocation,
             homeFeatures = homeFeatures,
+            hiddenFeaturesOrder = hiddenFeaturesOrder,
             recentExports = recentExports,
             preferredPdfLayoutMode = restoredLayoutMode,
             pages = restoredPages,
