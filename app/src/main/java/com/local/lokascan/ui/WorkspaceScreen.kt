@@ -50,12 +50,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Article
+import androidx.compose.material.icons.automirrored.outlined.BrandingWatermark
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.MergeType
+import androidx.compose.material.icons.automirrored.outlined.TextSnippet
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
-import androidx.compose.material.icons.outlined.Article
 import androidx.compose.material.icons.outlined.Badge
-import androidx.compose.material.icons.outlined.BrandingWatermark
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Compress
 import androidx.compose.material.icons.outlined.ContentCut
@@ -67,15 +70,16 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
-import androidx.compose.material.icons.outlined.MergeType
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material.icons.outlined.TextSnippet
+import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -147,6 +151,7 @@ import com.local.lokascan.DEFAULT_HOME_FEATURES
 import com.local.lokascan.HomeFeature
 import com.local.lokascan.MAX_HOME_FEATURES
 import com.local.lokascan.MIME_DOCX
+import com.local.lokascan.PageAdjustments
 import com.local.lokascan.PageFilter
 import com.local.lokascan.PageImageProcessor
 import com.local.lokascan.R
@@ -383,18 +388,21 @@ fun ErrorNoticeBanner(
 }
 
 internal fun HomeFeature.icon(): ImageVector = when (this) {
-    HomeFeature.WATERMARK -> Icons.Outlined.BrandingWatermark
+    HomeFeature.WATERMARK -> Icons.AutoMirrored.Outlined.BrandingWatermark
     HomeFeature.ID_CARD -> Icons.Outlined.Badge
     HomeFeature.PDF_TO_IMAGES -> Icons.Outlined.PhotoLibrary
-    HomeFeature.EXTRACT_TEXT -> Icons.Outlined.TextSnippet
-    HomeFeature.MERGE_PDF -> Icons.Outlined.MergeType
+    HomeFeature.EXTRACT_TEXT -> Icons.AutoMirrored.Outlined.TextSnippet
+    HomeFeature.MERGE_PDF -> Icons.AutoMirrored.Outlined.MergeType
     HomeFeature.REORDER_PDF -> Icons.Outlined.GridView
     HomeFeature.COMPRESS_PDF -> Icons.Outlined.Compress
-    HomeFeature.PDF_TO_WORD -> Icons.Outlined.Article
+    HomeFeature.PDF_TO_WORD -> Icons.AutoMirrored.Outlined.Article
     HomeFeature.PROTECT_PDF -> Icons.Outlined.Lock
     HomeFeature.SIGN_PDF -> Icons.Outlined.Draw
     HomeFeature.UNLOCK_PDF -> Icons.Outlined.LockOpen
     HomeFeature.SPLIT_PDF -> Icons.Outlined.ContentCut
+    HomeFeature.REDACT_PDF -> Icons.Outlined.VisibilityOff
+    HomeFeature.SANITIZE_PDF -> Icons.Outlined.CleaningServices
+    HomeFeature.PAGE_NUMBERS_PDF -> Icons.Outlined.Tag
 }
 
 internal fun HomeFeature.labelRes(): Int = when (this) {
@@ -410,6 +418,9 @@ internal fun HomeFeature.labelRes(): Int = when (this) {
     HomeFeature.SIGN_PDF -> R.string.quick_tool_sign_pdf
     HomeFeature.UNLOCK_PDF -> R.string.quick_tool_unlock_pdf
     HomeFeature.SPLIT_PDF -> R.string.quick_tool_split_pdf
+    HomeFeature.REDACT_PDF -> R.string.quick_tool_redact_pdf
+    HomeFeature.SANITIZE_PDF -> R.string.quick_tool_sanitize_pdf
+    HomeFeature.PAGE_NUMBERS_PDF -> R.string.quick_tool_page_numbers_pdf
 }
 
 @Composable
@@ -701,14 +712,14 @@ fun AllFeaturesScreen(
     val draggingPinned = currentDrag?.fromZone == FeatureDragZone.PINNED
     val draggingAvailable = currentDrag?.fromZone == FeatureDragZone.AVAILABLE
     val hoveringPinnedToSwap = draggingAvailable &&
-        currentDrag?.hoverZone == FeatureDragZone.PINNED &&
+        currentDrag.hoverZone == FeatureDragZone.PINNED &&
         currentDrag.hoverTargetFeature != null &&
         pinnedFeatures.size >= MAX_HOME_FEATURES
     val hoveringPinnedToAdd = draggingAvailable &&
-        currentDrag?.hoverZone == FeatureDragZone.PINNED &&
+        currentDrag.hoverZone == FeatureDragZone.PINNED &&
         pinnedFeatures.size < MAX_HOME_FEATURES
     val hoveringAvailableToRemove = draggingPinned &&
-        currentDrag?.hoverZone == FeatureDragZone.AVAILABLE
+        currentDrag.hoverZone == FeatureDragZone.AVAILABLE
     val tileGapTolerancePx = with(density) { 4.dp.toPx() }
 
     fun startTileDrag(
@@ -1779,7 +1790,7 @@ private fun RecentExportRow(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = if (isDocx) Icons.Outlined.Article else Icons.Outlined.PictureAsPdf,
+                    imageVector = if (isDocx) Icons.AutoMirrored.Outlined.Article else Icons.Outlined.PictureAsPdf,
                     contentDescription = stringResource(
                         if (isDocx) R.string.cd_recent_docx_icon else R.string.cd_recent_pdf_icon,
                     ),
@@ -1944,6 +1955,7 @@ fun ScannedDocumentWorkspace(
     onReorderPage: (Int, Int) -> Unit,
     onOpenSavedPdf: (Uri) -> Unit,
     onShareSavedPdf: (Uri) -> Unit,
+    onPreviewSavedPdf: ((Uri, String) -> Unit)? = null,
 ) {
     val pageCountFormatted = remember(uiState.pages.size) {
         String.format(Locale.US, "%02d", uiState.pages.size)
@@ -2096,6 +2108,9 @@ fun ScannedDocumentWorkspace(
                     fileName = uiState.savedFileName,
                     savedLocationLabel = uiState.savedLocationLabel
                         ?: uiState.saveLocation.displayLabel(),
+                    onPreviewPdf = onPreviewSavedPdf?.let { preview ->
+                        { preview(uiState.savedDownloadUri, uiState.savedFileName) }
+                    },
                     onOpenPdf = { onOpenSavedPdf(uiState.savedDownloadUri) },
                     onSharePdf = { onShareSavedPdf(uiState.savedDownloadUri) },
                 )
@@ -2169,6 +2184,7 @@ fun ScannedDocumentWorkspace(
 private fun SavedPdfConfirmationCard(
     fileName: String,
     savedLocationLabel: String,
+    onPreviewPdf: (() -> Unit)? = null,
     onOpenPdf: () -> Unit,
     onSharePdf: () -> Unit,
 ) {
@@ -2223,6 +2239,31 @@ private fun SavedPdfConfirmationCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                if (onPreviewPdf != null) {
+                    OutlinedButton(
+                        onClick = onPreviewPdf,
+                        shape = MaterialTheme.shapes.small,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Visibility,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.action_preview_pdf),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
+
                 OutlinedButton(
                     onClick = onOpenPdf,
                     shape = MaterialTheme.shapes.small,
@@ -2291,16 +2332,24 @@ private fun PageSheetCard(
     }
 
     val usesLocalProcessing = PageImageProcessor.requiresLocalProcessing(page.filter)
-    val baseCacheKey = "${page.uri}|${page.rotationDegrees}"
+    val cropKey = page.adjustments.cropRect.let {
+        "${it.left},${it.top},${it.right},${it.bottom}"
+    }
+    val baseCacheKey = "${page.uri}|${page.rotationDegrees}|$cropKey"
     val cacheKey = if (usesLocalProcessing) {
-        "$baseCacheKey|${page.filter}"
+        "$baseCacheKey|${page.filter}|${page.adjustments.brightness}|${page.adjustments.contrast}"
     } else {
         baseCacheKey
     }
     val decodeFilter = if (usesLocalProcessing) page.filter else PageFilter.ORIGINAL
+    val decodeAdjustments = if (usesLocalProcessing) {
+        page.adjustments
+    } else {
+        PageAdjustments(cropRect = page.adjustments.cropRect)
+    }
 
-    val matrixColorFilter = remember(page.filter) {
-        PageImageProcessor.filterColorMatrixValues(page.filter)?.let {
+    val matrixColorFilter = remember(page.filter, page.adjustments.brightness, page.adjustments.contrast) {
+        PageImageProcessor.combinedColorMatrixValues(page.filter, page.adjustments)?.let {
             ColorFilter.colorMatrix(ColorMatrix(it))
         }
     }
@@ -2316,6 +2365,7 @@ private fun PageSheetCard(
             page = page,
             maxDimensionPx = THUMBNAIL_MAX_DIMENSION_PX,
             filter = decodeFilter,
+            adjustments = decodeAdjustments,
             preferRgb565 = true,
         )
         if (decoded != null) {
@@ -2548,6 +2598,7 @@ internal suspend fun loadTransformedPageBitmap(
     page: ScannedPage,
     maxDimensionPx: Int,
     filter: PageFilter = page.filter,
+    adjustments: PageAdjustments = page.adjustments,
     preferRgb565: Boolean = false,
 ): ImageBitmap? = withContext(Dispatchers.IO) {
     runCatching {
@@ -2558,6 +2609,7 @@ internal suspend fun loadTransformedPageBitmap(
             filter = filter,
             maxDimensionPx = maxDimensionPx,
             preferRgb565 = preferRgb565,
+            adjustments = adjustments,
         )?.asImageBitmap()
     }.getOrNull()
 }

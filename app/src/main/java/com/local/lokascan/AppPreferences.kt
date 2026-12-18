@@ -49,7 +49,10 @@ enum class HomeFeature(val key: String) {
     PROTECT_PDF("protect_pdf"),
     SIGN_PDF("sign_pdf"),
     UNLOCK_PDF("unlock_pdf"),
-    SPLIT_PDF("split_pdf");
+    SPLIT_PDF("split_pdf"),
+    REDACT_PDF("redact_pdf"),
+    SANITIZE_PDF("sanitize_pdf"),
+    PAGE_NUMBERS_PDF("page_numbers_pdf");
 
     companion object {
         fun fromKey(key: String?): HomeFeature? =

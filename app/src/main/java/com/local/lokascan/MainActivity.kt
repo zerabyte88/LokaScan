@@ -77,10 +77,17 @@ import com.local.lokascan.ui.LokaTopBar
 import com.local.lokascan.ui.MergePdfScreen
 import com.local.lokascan.ui.OcrResultBottomSheet
 import com.local.lokascan.ui.PageEditorBottomSheet
+import com.local.lokascan.ui.PageEditorLabels
+import com.local.lokascan.ui.PageNumbersPdfDialog
+import com.local.lokascan.ui.PdfPreviewDialog
+import com.local.lokascan.ui.PdfPreviewStrings
+import com.local.lokascan.ui.PdfRedactScreen
+import com.local.lokascan.ui.PdfRedactStrings
 import com.local.lokascan.ui.PdfToWordDialog
 import com.local.lokascan.ui.ProtectPdfDialog
 import com.local.lokascan.ui.RecentsHistoryScreen
 import com.local.lokascan.ui.ReorderPdfScreen
+import com.local.lokascan.ui.SanitizePdfDialog
 import com.local.lokascan.ui.SavePdfDialog
 import com.local.lokascan.ui.ScannedDocumentWorkspace
 import com.local.lokascan.ui.SettingsScreen
@@ -116,6 +123,7 @@ private enum class ActiveScreen {
     MERGE_PDF,
     REORDER_PDF,
     SIGN_PDF,
+    REDACT_PDF,
 }
 
 private enum class IncomingShareKind {
@@ -308,6 +316,11 @@ private fun LokaScanApp(
         var showSignaturePadDialog by rememberSaveable { mutableStateOf(false) }
         var showSignSaveDialog by rememberSaveable { mutableStateOf(false) }
         var signDialogInitialName by rememberSaveable { mutableStateOf("") }
+        var showRedactSaveDialog by rememberSaveable { mutableStateOf(false) }
+        var redactDialogInitialName by rememberSaveable { mutableStateOf("") }
+        var pendingRedactions by remember { mutableStateOf<List<PdfRedactionRect>>(emptyList()) }
+        var previewPdfUriString by rememberSaveable { mutableStateOf<String?>(null) }
+        var previewPdfTitle by rememberSaveable { mutableStateOf("") }
         var mergePickerAppending by rememberSaveable { mutableStateOf(false) }
         var showMergeSaveDialog by rememberSaveable { mutableStateOf(false) }
         var mergeDialogInitialName by rememberSaveable { mutableStateOf("") }
@@ -334,6 +347,7 @@ private fun LokaScanApp(
             uiState.mergePdfItems != null -> ActiveScreen.MERGE_PDF
             uiState.reorderPdfSession != null -> ActiveScreen.REORDER_PDF
             uiState.signPdfSession != null -> ActiveScreen.SIGN_PDF
+            uiState.redactPdfSession != null -> ActiveScreen.REDACT_PDF
             showAllFeatures && !hasScan -> ActiveScreen.ALL_FEATURES
             showRecentsHistory && !hasScan -> ActiveScreen.RECENTS
             else -> ActiveScreen.HOME_OR_SCAN
@@ -358,6 +372,11 @@ private fun LokaScanApp(
         }
 
         fun requestLeaveSign() {
+            if (isBusy) return
+            showLeaveToolConfirm = true
+        }
+
+        fun requestLeaveRedact() {
             if (isBusy) return
             showLeaveToolConfirm = true
         }
@@ -391,6 +410,10 @@ private fun LokaScanApp(
 
         BackHandler(enabled = activeScreen == ActiveScreen.SIGN_PDF) {
             requestLeaveSign()
+        }
+
+        BackHandler(enabled = activeScreen == ActiveScreen.REDACT_PDF) {
+            requestLeaveRedact()
         }
 
         BackHandler(enabled = hasScan && activeScreen == ActiveScreen.HOME_OR_SCAN) {
@@ -498,6 +521,30 @@ private fun LokaScanApp(
         ) { uri ->
             if (uri != null) {
                 viewModel.prepareSplitPdf(uri)
+            }
+        }
+
+        val redactPdfPickerLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.OpenDocument(),
+        ) { uri ->
+            if (uri != null) {
+                viewModel.startRedactPdfSession(uri)
+            }
+        }
+
+        val sanitizePdfPickerLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.OpenDocument(),
+        ) { uri ->
+            if (uri != null) {
+                viewModel.prepareSanitizePdf(uri)
+            }
+        }
+
+        val pageNumbersPdfPickerLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.OpenDocument(),
+        ) { uri ->
+            if (uri != null) {
+                viewModel.preparePageNumbersPdf(uri)
             }
         }
 
@@ -722,17 +769,43 @@ private fun LokaScanApp(
                         viewModel.onScanError(error.localizedMessage.orEmpty())
                     }
                 }
+                HomeFeature.REDACT_PDF -> {
+                    runCatching {
+                        redactPdfPickerLauncher.launch(arrayOf("application/pdf"))
+                    }.onFailure { error ->
+                        viewModel.onScanError(error.localizedMessage.orEmpty())
+                    }
+                }
+                HomeFeature.SANITIZE_PDF -> {
+                    runCatching {
+                        sanitizePdfPickerLauncher.launch(arrayOf("application/pdf"))
+                    }.onFailure { error ->
+                        viewModel.onScanError(error.localizedMessage.orEmpty())
+                    }
+                }
+                HomeFeature.PAGE_NUMBERS_PDF -> {
+                    runCatching {
+                        pageNumbersPdfPickerLauncher.launch(arrayOf("application/pdf"))
+                    }.onFailure { error ->
+                        viewModel.onScanError(error.localizedMessage.orEmpty())
+                    }
+                }
             }
         }
         val handleOpenRecentExport: (RecentExport) -> Unit = { item ->
             val parsedUri = runCatching { Uri.parse(item.uri) }.getOrNull()
             if (parsedUri != null && viewModel.isUriReadable(parsedUri)) {
-                openDocumentExternally(
-                    activity = activity,
-                    uri = parsedUri,
-                    mimeType = item.mimeType,
-                    onError = viewModel::onScanError,
-                )
+                if (item.mimeType == MIME_PDF) {
+                    previewPdfTitle = item.fileName
+                    previewPdfUriString = item.uri
+                } else {
+                    openDocumentExternally(
+                        activity = activity,
+                        uri = parsedUri,
+                        mimeType = item.mimeType,
+                        onError = viewModel::onScanError,
+                    )
+                }
             } else {
                 viewModel.onRecentExportMissing(item.uri)
             }
@@ -844,6 +917,11 @@ private fun LokaScanApp(
                             onChangePage = viewModel::setSignPdfPage,
                             onUpdatePlacement = viewModel::updateSignaturePlacement,
                             onUpdateWidth = viewModel::updateSignatureWidth,
+                            onToggleIncludeSignature = viewModel::toggleSignIncludeSignature,
+                            onAddTextStamp = viewModel::addSignTextStamp,
+                            onUpdateTextStamp = viewModel::updateSignTextStamp,
+                            onMoveTextStamp = viewModel::moveSignTextStamp,
+                            onRemoveTextStamp = viewModel::removeSignTextStamp,
                             onRedrawSignature = { showSignaturePadDialog = true },
                             onSavePdf = {
                                 signDialogInitialName = viewModel.defaultSignedPdfFileName(
@@ -854,6 +932,62 @@ private fun LokaScanApp(
                             onBack = ::requestLeaveSign,
                             bannerContent = sharedBanners,
                             snackbarHost = sharedSnackbarHost,
+                        )
+                    }
+                }
+
+                ActiveScreen.REDACT_PDF -> {
+                    val redactSession = uiState.redactPdfSession
+                    if (redactSession != null) {
+                        val pageIndicatorPattern = stringResource(R.string.sign_page_indicator)
+                        val totalCountPattern = stringResource(R.string.redact_total_count)
+                        val pagePreviewPattern = stringResource(R.string.cd_page_preview)
+                        PdfRedactScreen(
+                            pdfUri = redactSession.sourceUri,
+                            displayName = redactSession.displayName,
+                            isBusy = isBusy,
+                            onSave = { boxes ->
+                                pendingRedactions = boxes.map { box ->
+                                    PdfRedactionRect(
+                                        pageIndex = box.pageIndex,
+                                        left = box.left,
+                                        top = box.top,
+                                        right = box.right,
+                                        bottom = box.bottom,
+                                    )
+                                }
+                                redactDialogInitialName = viewModel.defaultRedactedPdfFileName(
+                                    redactSession.displayName,
+                                )
+                                showRedactSaveDialog = true
+                            },
+                            onBack = ::requestLeaveRedact,
+                            bannerContent = sharedBanners,
+                            snackbarHost = sharedSnackbarHost,
+                            strings = PdfRedactStrings(
+                                title = stringResource(R.string.redact_screen_title),
+                                back = stringResource(R.string.action_back),
+                                privacyBanner = stringResource(R.string.redact_privacy_banner),
+                                dragHint = stringResource(R.string.redact_drag_hint),
+                                undo = stringResource(R.string.action_undo),
+                                clearPage = stringResource(R.string.redact_action_clear_page),
+                                removeSelected = stringResource(R.string.redact_action_remove_box),
+                                previousPage = stringResource(R.string.sign_prev_page),
+                                nextPage = stringResource(R.string.sign_next_page),
+                                saveAction = stringResource(R.string.redact_action_save),
+                                loadingPage = stringResource(R.string.pdf_preview_loading),
+                                passwordProtectedError = stringResource(R.string.redact_error_locked),
+                                loadError = stringResource(R.string.pdf_preview_error_corrupt),
+                                pageIndicator = { cur, total ->
+                                    String.format(pageIndicatorPattern, cur, total)
+                                },
+                                totalRedactionsLabel = { total, onPage ->
+                                    String.format(totalCountPattern, total, onPage)
+                                },
+                                pagePreviewDescription = { pageNum ->
+                                    String.format(pagePreviewPattern, String.format("%02d", pageNum))
+                                },
+                            ),
                         )
                     }
                 }
@@ -1024,6 +1158,10 @@ private fun LokaScanApp(
                                                     onError = viewModel::onScanError,
                                                 )
                                             },
+                                            onPreviewSavedPdf = { uri, fileName ->
+                                                previewPdfTitle = fileName
+                                                previewPdfUriString = uri.toString()
+                                            },
                                         )
                                     }
                                 }
@@ -1055,7 +1193,8 @@ private fun LokaScanApp(
             if (showLeaveToolConfirm && (
                     activeScreen == ActiveScreen.MERGE_PDF ||
                         activeScreen == ActiveScreen.REORDER_PDF ||
-                        activeScreen == ActiveScreen.SIGN_PDF
+                        activeScreen == ActiveScreen.SIGN_PDF ||
+                        activeScreen == ActiveScreen.REDACT_PDF
                     )
             ) {
                 LeaveToolConfirmDialog(
@@ -1066,7 +1205,10 @@ private fun LokaScanApp(
                             ActiveScreen.MERGE_PDF -> viewModel.closeMergeSession()
                             ActiveScreen.REORDER_PDF -> viewModel.closeReorderPdfSession()
                             ActiveScreen.SIGN_PDF -> viewModel.closeSignPdfSession()
-                            else -> Unit
+                            ActiveScreen.REDACT_PDF -> {
+                                pendingRedactions = emptyList()
+                                viewModel.closeRedactPdfSession()
+                            }
                         }
                     },
                 )
@@ -1093,7 +1235,7 @@ private fun LokaScanApp(
                     pageCount = uiState.pages.size,
                     initialLayoutMode = uiState.preferredPdfLayoutMode,
                     onDismiss = { showSaveDialog = false },
-                    onConfirm = { fileName, quality, layoutMode, watermarkText, paperSize, searchablePdf ->
+                    onConfirm = { fileName, quality, layoutMode, watermarkText, paperSize, searchablePdf, pageNumberOptions ->
                         showSaveDialog = false
                         viewModel.savePdf(
                             rawName = fileName,
@@ -1102,6 +1244,7 @@ private fun LokaScanApp(
                             watermarkText = watermarkText,
                             paperSize = paperSize,
                             searchablePdf = searchablePdf,
+                            pageNumberOptions = pageNumberOptions,
                         )
                     },
                 )
@@ -1158,6 +1301,67 @@ private fun LokaScanApp(
                     onConfirm = { fileName ->
                         showSignSaveDialog = false
                         viewModel.saveSignedPdf(fileName)
+                    },
+                )
+            }
+
+            if (showRedactSaveDialog && uiState.redactPdfSession != null) {
+                val session = uiState.redactPdfSession!!
+                val effectiveInitialName = redactDialogInitialName.ifBlank {
+                    viewModel.defaultRedactedPdfFileName(session.displayName)
+                        .also { redactDialogInitialName = it }
+                }
+                SimpleSavePdfDialog(
+                    title = stringResource(R.string.redact_dialog_title),
+                    initialFileName = effectiveInitialName,
+                    saveLocationLabel = uiState.saveLocation.displayLabel(),
+                    confirmLabel = stringResource(R.string.action_save),
+                    onDismiss = { showRedactSaveDialog = false },
+                    onConfirm = { fileName ->
+                        showRedactSaveDialog = false
+                        val redactionsToApply = pendingRedactions
+                        pendingRedactions = emptyList()
+                        viewModel.saveRedactedPdf(fileName, redactionsToApply)
+                    },
+                )
+            }
+
+            val sanitizeTarget = uiState.sanitizePdfTarget
+            if (sanitizeTarget != null) {
+                val initialSanitizedName = remember(sanitizeTarget.sourceUri, sanitizeTarget.displayName) {
+                    viewModel.defaultSanitizedPdfFileName(sanitizeTarget.displayName)
+                }
+                SanitizePdfDialog(
+                    target = sanitizeTarget,
+                    initialFileName = initialSanitizedName,
+                    saveLocationLabel = uiState.saveLocation.displayLabel(),
+                    onDismiss = viewModel::dismissSanitizePdfDialog,
+                    onConfirm = { fileName ->
+                        viewModel.sanitizeExistingPdf(
+                            target = sanitizeTarget,
+                            rawName = fileName,
+                        )
+                    },
+                )
+            }
+
+            val pageNumbersTarget = uiState.pageNumbersPdfTarget
+            if (pageNumbersTarget != null) {
+                val initialNumberedName = remember(pageNumbersTarget.sourceUri, pageNumbersTarget.displayName) {
+                    viewModel.defaultNumberedPdfFileName(pageNumbersTarget.displayName)
+                }
+                PageNumbersPdfDialog(
+                    target = pageNumbersTarget,
+                    initialFileName = initialNumberedName,
+                    saveLocationLabel = uiState.saveLocation.displayLabel(),
+                    onDismiss = viewModel::dismissPageNumbersPdfDialog,
+                    onConfirm = { fileName, position, format ->
+                        viewModel.addPageNumbersToExistingPdf(
+                            target = pageNumbersTarget,
+                            rawName = fileName,
+                            position = position,
+                            format = format,
+                        )
                     },
                 )
             }
@@ -1282,7 +1486,7 @@ private fun LokaScanApp(
                     onDismiss = {
                         showSignaturePadDialog = false
                         if (uiState.signPdfSession != null && !viewModel.hasSavedSignature()) {
-                            viewModel.closeSignPdfSession()
+                            viewModel.toggleSignIncludeSignature(false)
                         }
                     },
                     onSaveStrokes = { strokes, inkColor ->
@@ -1350,7 +1554,32 @@ private fun LokaScanApp(
                             HomeFeature.SIGN_PDF -> {
                                 if (uiState.mergePdfItems != null) viewModel.closeMergeSession()
                                 if (uiState.reorderPdfSession != null) viewModel.closeReorderPdfSession()
+                                if (uiState.redactPdfSession != null) viewModel.closeRedactPdfSession()
                                 viewModel.startSignPdfSession(
+                                    uri = incomingPdf.uri,
+                                    displayNameOverride = incomingPdf.displayName,
+                                )
+                            }
+
+                            HomeFeature.REDACT_PDF -> {
+                                if (uiState.mergePdfItems != null) viewModel.closeMergeSession()
+                                if (uiState.reorderPdfSession != null) viewModel.closeReorderPdfSession()
+                                if (uiState.signPdfSession != null) viewModel.closeSignPdfSession()
+                                viewModel.startRedactPdfSession(
+                                    uri = incomingPdf.uri,
+                                    displayNameOverride = incomingPdf.displayName,
+                                )
+                            }
+
+                            HomeFeature.SANITIZE_PDF -> {
+                                viewModel.prepareSanitizePdf(
+                                    uri = incomingPdf.uri,
+                                    displayNameOverride = incomingPdf.displayName,
+                                )
+                            }
+
+                            HomeFeature.PAGE_NUMBERS_PDF -> {
+                                viewModel.preparePageNumbersPdf(
                                     uri = incomingPdf.uri,
                                     displayNameOverride = incomingPdf.displayName,
                                 )
@@ -1437,6 +1666,64 @@ private fun LokaScanApp(
                     },
                     onDelete = { viewModel.deletePage(selectedPage.id) },
                     onDismiss = { viewModel.selectPage(null) },
+                    adjustments = selectedPage.adjustments,
+                    onUpdateAdjustments = { adj -> viewModel.setPageAdjustments(selectedPage.id, adj) },
+                    onApplyAdjustmentsToAll = { viewModel.applyToneAdjustmentsToAllPages(selectedPage.id) },
+                    labels = PageEditorLabels(
+                        tabFilter = stringResource(R.string.editor_filter_section),
+                        tabAdjust = stringResource(R.string.editor_tab_adjust),
+                        tabCrop = stringResource(R.string.editor_tab_crop),
+                        brightnessLabel = stringResource(R.string.editor_brightness_label),
+                        contrastLabel = stringResource(R.string.editor_contrast_label),
+                        resetAdjustments = stringResource(R.string.action_reset_features),
+                        cropHint = stringResource(R.string.editor_crop_hint),
+                        resetCrop = stringResource(R.string.editor_reset_crop),
+                        applyAdjustmentsToAll = stringResource(R.string.action_apply_filter_all),
+                    ),
+                )
+            }
+
+            val activePreviewUri = previewPdfUriString?.let {
+                runCatching { Uri.parse(it) }.getOrNull()
+            }
+            if (activePreviewUri != null) {
+                val pageIndicatorPattern = stringResource(R.string.sign_page_indicator)
+                val pagePreviewPattern = stringResource(R.string.cd_page_preview)
+                PdfPreviewDialog(
+                    pdfUri = activePreviewUri,
+                    title = previewPdfTitle,
+                    onDismiss = { previewPdfUriString = null },
+                    onShare = {
+                        sharePdfExternally(
+                            activity = activity,
+                            uri = activePreviewUri,
+                            onError = viewModel::onScanError,
+                        )
+                    },
+                    onOpenExternal = {
+                        openPdfExternally(
+                            activity = activity,
+                            uri = activePreviewUri,
+                            onError = viewModel::onScanError,
+                        )
+                    },
+                    strings = PdfPreviewStrings(
+                        close = stringResource(R.string.action_close),
+                        share = stringResource(R.string.action_share_pdf),
+                        openExternal = stringResource(R.string.pdf_preview_open_external),
+                        previousPage = stringResource(R.string.sign_prev_page),
+                        nextPage = stringResource(R.string.sign_next_page),
+                        resetZoom = stringResource(R.string.pdf_preview_reset_zoom),
+                        loading = stringResource(R.string.pdf_preview_loading),
+                        passwordProtectedError = stringResource(R.string.pdf_preview_error_locked),
+                        corruptOrUnreadableError = stringResource(R.string.pdf_preview_error_corrupt),
+                        pageIndicator = { cur, total ->
+                            String.format(pageIndicatorPattern, cur, total)
+                        },
+                        pagePreviewDescription = { pageNum ->
+                            String.format(pagePreviewPattern, String.format("%02d", pageNum))
+                        },
+                    ),
                 )
             }
 
@@ -1529,6 +1816,20 @@ private fun AppStatusBanners(
                 }
             BusyTaskKind.SIGNING_PDF ->
                 stringResource(R.string.status_signing_pdf)
+            BusyTaskKind.REDACTING_PDF ->
+                if (progressCurrent != null && progressTotal != null) {
+                    stringResource(R.string.status_redacting_pdf_progress, progressCurrent, progressTotal)
+                } else {
+                    stringResource(R.string.status_redacting_pdf)
+                }
+            BusyTaskKind.SANITIZING_PDF ->
+                stringResource(R.string.status_sanitizing_pdf)
+            BusyTaskKind.NUMBERING_PDF ->
+                if (progressCurrent != null && progressTotal != null) {
+                    stringResource(R.string.status_numbering_pdf_progress, progressCurrent, progressTotal)
+                } else {
+                    stringResource(R.string.status_numbering_pdf)
+                }
             BusyTaskKind.RUNNING_OCR ->
                 if (progressCurrent != null && progressTotal != null) {
                     stringResource(R.string.status_running_ocr_progress, progressCurrent, progressTotal)

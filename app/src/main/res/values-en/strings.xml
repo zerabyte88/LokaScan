@@ -400,4 +400,81 @@
     <string name="license_dialog_title">Licenses</string>
     <string name="license_version_format">v%1$s (%2$d)</string>
     <string name="license_copyright">Copyright © 2026 zerabyte88\nLicensed under the MIT License.</string>
+
+    <!-- New features: Preview, Redact, Sanitize, Page Numbers, Fill & Sign, Adjustments -->
+    <string name="quick_tool_redact_pdf">Redact PDF</string>
+    <string name="quick_tool_sanitize_pdf">Strip Metadata</string>
+    <string name="quick_tool_page_numbers_pdf">Page Numbers</string>
+
+    <string name="action_preview_pdf">Preview</string>
+    <string name="pdf_preview_open_external">Open in another app</string>
+    <string name="pdf_preview_reset_zoom">Reset zoom</string>
+    <string name="pdf_preview_loading">Loading page…</string>
+    <string name="pdf_preview_error_locked">This PDF is password-protected and cannot be previewed here.</string>
+    <string name="pdf_preview_error_corrupt">Unable to open this PDF or the file is corrupted.</string>
+
+    <string name="redact_screen_title">Redact PDF</string>
+    <string name="redact_privacy_banner">Redacted pages are permanently flattened so hidden text cannot be copied or recovered.</string>
+    <string name="redact_drag_hint">Drag across the page to hide sensitive data. Tap a black box to select or remove it.</string>
+    <string name="redact_action_clear_page">Clear page</string>
+    <string name="redact_action_remove_box">Remove box</string>
+    <string name="redact_action_save">Save Redacted PDF</string>
+    <string name="redact_error_locked">This PDF is password-protected. Unlock it first.</string>
+    <string name="redact_total_count">%1$d redacted (%2$d on this page)</string>
+    <string name="redact_dialog_title">Save redacted PDF</string>
+    <string name="status_redacting_pdf">Redacting PDF…</string>
+    <string name="status_redacting_pdf_progress">Redacting PDF (%1$d/%2$d)…</string>
+    <string name="status_pdf_redacted">Redacted PDF saved to %1$s (%2$s)</string>
+
+    <string name="sanitize_dialog_title">Strip PDF metadata</string>
+    <string name="sanitize_dialog_subtitle">Remove hidden info such as author, creator app, and timestamps before sharing.</string>
+    <string name="sanitize_detected_header">Detected metadata (%1$d)</string>
+    <string name="sanitize_no_metadata_detected">No hidden metadata detected. You can still save a clean copy.</string>
+    <string name="sanitize_action_save">Clean &amp; Save</string>
+    <string name="status_sanitizing_pdf">Stripping metadata…</string>
+    <string name="status_pdf_sanitized">Sanitized PDF saved to %1$s (%2$s)</string>
+
+    <string name="save_dialog_page_numbers_row_label">Page no.</string>
+    <string name="page_number_option_off">Off</string>
+    <string name="page_number_option_left">Left</string>
+    <string name="page_number_option_center">Center</string>
+    <string name="page_number_option_right">Right</string>
+    <string name="page_numbers_dialog_title">Add page numbers</string>
+    <string name="page_numbers_position_label">Number position</string>
+    <string name="page_numbers_format_label">Number format</string>
+    <string name="page_numbers_format_of_total">1 / N</string>
+    <string name="page_numbers_format_number_only">1, 2, 3</string>
+    <string name="page_numbers_action_save">Save PDF</string>
+    <string name="status_numbering_pdf">Adding page numbers…</string>
+    <string name="status_numbering_pdf_progress">Numbering pages (%1$d/%2$d)…</string>
+    <string name="status_pdf_numbered">Numbered PDF saved to %1$s (%2$s)</string>
+
+    <string name="fill_sign_add_text">Text</string>
+    <string name="fill_sign_chip_date">Date</string>
+    <string name="fill_sign_chip_check">Checkmark</string>
+    <string name="fill_sign_dialog_add_title">Add Text / Stamp</string>
+    <string name="fill_sign_dialog_edit_title">Edit Text / Stamp</string>
+    <string name="fill_sign_text_label">Text content</string>
+    <string name="fill_sign_text_placeholder">e.g. Full name or date</string>
+    <string name="fill_sign_quick_presets">Quick insert</string>
+    <string name="fill_sign_font_size_label">Text size</string>
+    <string name="fill_sign_font_size_small">Small</string>
+    <string name="fill_sign_font_size_medium">Medium</string>
+    <string name="fill_sign_font_size_large">Large</string>
+    <string name="fill_sign_action_add">Add</string>
+    <string name="fill_sign_action_update">Update</string>
+    <string name="fill_sign_action_remove">Remove text</string>
+    <string name="fill_sign_preset_paid">PAID</string>
+    <string name="fill_sign_preset_copy">COPY</string>
+    <string name="fill_sign_toggle_signature">Signature</string>
+    <string name="fill_sign_draw_signature">Draw sign</string>
+    <string name="fill_sign_empty_error">Add a signature or at least one text stamp before saving.</string>
+
+    <string name="editor_tab_adjust">Adjust</string>
+    <string name="editor_tab_crop">Crop</string>
+    <string name="editor_brightness_label">Brightness</string>
+    <string name="editor_contrast_label">Contrast</string>
+    <string name="editor_crop_hint">Drag corners to crop</string>
+    <string name="editor_reset_crop">Reset crop</string>
+    <string name="msg_adjustments_applied_all">Adjustments applied to all pages</string>
 </resources>

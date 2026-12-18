@@ -2,7 +2,10 @@ package com.local.lokascan
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Matrix
+import android.graphics.Paint
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -14,11 +17,15 @@ import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.multipdf.PDFMergerUtility
 import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDDocumentInformation
+import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.PDResources
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission
 import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
 import com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy
+import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import com.tom_roush.pdfbox.pdmodel.graphics.form.PDFormXObject
 import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
 import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
@@ -29,10 +36,13 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Collections
 import java.util.IdentityHashMap
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
@@ -67,6 +77,50 @@ data class PdfCompressionResult(
     val pageCount: Int,
     val originalSizeBytes: Long,
     val compressedSizeBytes: Long,
+)
+
+enum class PdfPageNumberPosition {
+    BOTTOM_CENTER,
+    BOTTOM_RIGHT,
+    BOTTOM_LEFT,
+}
+
+enum class PdfPageNumberFormat {
+    NUMBER_ONLY,
+    PAGE_OF_TOTAL,
+}
+
+@Immutable
+data class PdfRedactionRect(
+    val pageIndex: Int,
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+)
+
+@Immutable
+data class PdfSignaturePlacement(
+    val bitmap: Bitmap,
+    val pageIndex: Int,
+    val centerXFraction: Float,
+    val centerYFraction: Float,
+    val widthFraction: Float,
+)
+
+/**
+ * Text or checkmark annotation placed in visual page space.
+ * [normalizedX] and [normalizedY] are normalized 0f..1f top-left anchor coordinates with top-left
+ * page origin, matching [com.local.lokascan.ui.UiTextStamp] in FillSignTextOverlay.
+ */
+@Immutable
+data class PdfTextAnnotation(
+    val pageIndex: Int,
+    val text: String,
+    val normalizedX: Float,
+    val normalizedY: Float,
+    val fontSizePt: Float = 14f,
+    val isBlueInk: Boolean = false,
 )
 
 private val PDF_TOOLS_ILLEGAL_CHARS = Regex("""[\\/:*?"<>|\u0000-\u001F]""")
@@ -109,6 +163,175 @@ fun defaultUnlockedPdfName(originalName: String, timestamp: String): String =
 
 fun defaultSplitPdfName(originalName: String, timestamp: String): String =
     buildSuffixedPdfName(originalName, timestamp, "_split")
+
+fun defaultSanitizedPdfName(originalName: String, timestamp: String): String =
+    buildSuffixedPdfName(originalName, timestamp, "_sanitized")
+
+fun defaultNumberedPdfName(originalName: String, timestamp: String): String =
+    buildSuffixedPdfName(originalName, timestamp, "_numbered")
+
+fun defaultRedactedPdfName(originalName: String, timestamp: String): String =
+    buildSuffixedPdfName(originalName, timestamp, "_redacted")
+
+fun formatPdfPageNumberLabel(
+    pageNumber: Int,
+    totalPages: Int,
+    format: PdfPageNumberFormat,
+): String {
+    val safePage = pageNumber.coerceAtLeast(1)
+    val safeTotal = totalPages.coerceAtLeast(safePage)
+    return when (format) {
+        PdfPageNumberFormat.NUMBER_ONLY -> safePage.toString()
+        PdfPageNumberFormat.PAGE_OF_TOTAL -> "$safePage / $safeTotal"
+    }
+}
+
+fun calculatePdfPageNumberPosition(
+    pageWidthPt: Float,
+    pageHeightPt: Float,
+    textWidthPt: Float,
+    position: PdfPageNumberPosition,
+    fontSizePt: Float = 10f,
+): Pair<Float, Float> {
+    if (!pageWidthPt.isFinite() || !pageHeightPt.isFinite() || pageWidthPt <= 0f || pageHeightPt <= 0f) {
+        return 0f to 0f
+    }
+    val safeTextWidth = (if (textWidthPt.isFinite()) textWidthPt else 0f).coerceIn(0f, pageWidthPt)
+    val safeFontSize = (if (fontSizePt.isFinite()) fontSizePt else 10f).coerceIn(6f, 48f)
+    val marginX = (pageWidthPt * 0.055f).coerceIn(18f, 42f).coerceAtMost(pageWidthPt * 0.25f)
+    val rawX = when (position) {
+        PdfPageNumberPosition.BOTTOM_LEFT -> marginX
+        PdfPageNumberPosition.BOTTOM_CENTER -> (pageWidthPt - safeTextWidth) / 2f
+        PdfPageNumberPosition.BOTTOM_RIGHT -> pageWidthPt - marginX - safeTextWidth
+    }
+    val maxX = (pageWidthPt - safeTextWidth).coerceAtLeast(0f)
+    val x = rawX.coerceIn(0f, maxX)
+    val rawY = (pageHeightPt * 0.032f).coerceIn(14f, 34f)
+    val minY = (safeFontSize * 0.4f).coerceAtMost(pageHeightPt)
+    val maxY = (pageHeightPt - safeFontSize).coerceAtLeast(minY)
+    val y = rawY.coerceIn(minY, maxY)
+    return x to y
+}
+
+fun normalizeRedactionRect(rect: PdfRedactionRect): PdfRedactionRect? {
+    if (rect.pageIndex < 0) return null
+    if (!rect.left.isFinite() || !rect.top.isFinite() || !rect.right.isFinite() || !rect.bottom.isFinite()) {
+        return null
+    }
+    val left = minOf(rect.left, rect.right).coerceIn(0f, 1f)
+    val right = maxOf(rect.left, rect.right).coerceIn(0f, 1f)
+    val top = minOf(rect.top, rect.bottom).coerceIn(0f, 1f)
+    val bottom = maxOf(rect.top, rect.bottom).coerceIn(0f, 1f)
+    if (right - left <= 0.001f || bottom - top <= 0.001f) return null
+    return PdfRedactionRect(
+        pageIndex = rect.pageIndex,
+        left = left,
+        top = top,
+        right = right,
+        bottom = bottom,
+    )
+}
+
+fun calculateRedactionPixelRect(
+    rect: PdfRedactionRect,
+    bitmapWidth: Int,
+    bitmapHeight: Int,
+): IntArray? {
+    if (bitmapWidth <= 0 || bitmapHeight <= 0) return null
+    val normalized = normalizeRedactionRect(rect) ?: return null
+    val left = (normalized.left * bitmapWidth).toInt().coerceIn(0, bitmapWidth - 1)
+    val top = (normalized.top * bitmapHeight).toInt().coerceIn(0, bitmapHeight - 1)
+    val right = ceil((normalized.right * bitmapWidth).toDouble()).toInt().coerceIn(left + 1, bitmapWidth)
+    val bottom = ceil((normalized.bottom * bitmapHeight).toDouble()).toInt().coerceIn(top + 1, bitmapHeight)
+    return intArrayOf(left, top, right, bottom)
+}
+
+fun isCheckmarkOnlyText(text: String): Boolean = when (text.trim()) {
+    "\u2713", "\u2714", "\u2611", "\u2705" -> true
+    else -> false
+}
+
+fun sanitizePdfWinAnsiText(raw: String): String {
+    if (raw.isEmpty()) return ""
+    val sb = StringBuilder(raw.length)
+    var lastWasSpace = false
+    for (ch in raw) {
+        val mapped: String? = when (ch) {
+            '\r', '\n', '\t', '\u00A0' -> " "
+            '\u2013', '\u2014', '\u2212' -> "-"
+            '\u2018', '\u2019' -> "'"
+            '\u201C', '\u201D' -> "\""
+            '\u2026' -> "..."
+            '\u2713', '\u2714', '\u2611', '\u2705' -> "v"
+            '\u2717', '\u2718', '\u00D7' -> "x"
+            else -> {
+                val code = ch.code
+                if (code in 0x20..0x7E || (code in 0xA1..0xFF && code != 0xAD)) {
+                    ch.toString()
+                } else {
+                    null
+                }
+            }
+        }
+        if (mapped == null) continue
+        if (mapped == " ") {
+            if (!lastWasSpace) {
+                sb.append(' ')
+                lastWasSpace = true
+            }
+        } else {
+            sb.append(mapped)
+            lastWasSpace = false
+        }
+    }
+    return sb.toString().trim()
+}
+
+fun calculateTextAnnotationPosition(
+    pageWidthPt: Float,
+    pageHeightPt: Float,
+    textWidthPt: Float,
+    fontSizePt: Float,
+    normalizedX: Float,
+    normalizedY: Float,
+): Pair<Float, Float> {
+    if (!pageWidthPt.isFinite() || !pageHeightPt.isFinite() || pageWidthPt <= 0f || pageHeightPt <= 0f) {
+        return 0f to 0f
+    }
+    val safeFontSize = (if (fontSizePt.isFinite()) fontSizePt else 14f).coerceIn(6f, 72f)
+    val safeTextWidth = (if (textWidthPt.isFinite()) textWidthPt else 0f).coerceIn(0f, pageWidthPt)
+    val safeX = (if (normalizedX.isFinite()) normalizedX else 0f).coerceIn(0f, 1f)
+    val safeYTop = (if (normalizedY.isFinite()) normalizedY else 0f).coerceIn(0f, 1f)
+
+    val maxX = (pageWidthPt - safeTextWidth).coerceAtLeast(0f)
+    val x = (safeX * pageWidthPt).coerceIn(0f, maxX)
+
+    val topYPt = (1f - safeYTop) * pageHeightPt
+    val minY = (safeFontSize * 0.2f).coerceAtMost(pageHeightPt)
+    val maxY = (pageHeightPt - safeFontSize * 0.85f).coerceAtLeast(minY)
+    val baselineY = (topYPt - safeFontSize * 0.85f).coerceIn(minY, maxY)
+    return x to baselineY
+}
+
+fun calculateCheckmarkPdfBox(
+    pageWidthPt: Float,
+    pageHeightPt: Float,
+    normalizedX: Float,
+    normalizedY: Float,
+    fontSizePt: Float,
+): FloatArray {
+    if (!pageWidthPt.isFinite() || !pageHeightPt.isFinite() || pageWidthPt <= 0f || pageHeightPt <= 0f) {
+        return floatArrayOf(0f, 0f, 0f)
+    }
+    val safeFontSize = (if (fontSizePt.isFinite()) fontSizePt else 14f).coerceIn(6f, 72f)
+    val size = (safeFontSize * 1.15f).coerceAtMost(minOf(pageWidthPt, pageHeightPt))
+    val safeX = (if (normalizedX.isFinite()) normalizedX else 0f).coerceIn(0f, 1f)
+    val safeYTop = (if (normalizedY.isFinite()) normalizedY else 0f).coerceIn(0f, 1f)
+    val x = (safeX * pageWidthPt).coerceIn(0f, (pageWidthPt - size).coerceAtLeast(0f))
+    val topYPt = (1f - safeYTop) * pageHeightPt
+    val y = (topYPt - size).coerceIn(0f, (pageHeightPt - size).coerceAtLeast(0f))
+    return floatArrayOf(x, y, size)
+}
 
 /**
  * Parses 1-based page ranges such as "1-3, 5, 8-10" into deduplicated 0-based page indices.
@@ -212,7 +435,20 @@ object PdfToolsEngine {
     private const val MAX_STAGED_IMPORTS = 20
     private const val DEFAULT_STAGED_MAX_AGE_MILLIS = 24L * 60L * 60L * 1000L
     private const val TEMP_PDF_MAX_AGE_MILLIS = 60L * 60L * 1000L
+    private const val REDACT_MAX_DIMENSION_PX = 2048
+    private const val REDACT_JPEG_QUALITY = 0.92f
     private val stagedImportCounter = AtomicInteger(0)
+    private val STANDARD_METADATA_KEYS = setOf(
+        COSName.TITLE,
+        COSName.AUTHOR,
+        COSName.SUBJECT,
+        COSName.KEYWORDS,
+        COSName.CREATOR,
+        COSName.PRODUCER,
+        COSName.CREATION_DATE,
+        COSName.MOD_DATE,
+        COSName.TRAPPED,
+    )
 
     fun cleanupStaleCache(
         context: Context,
@@ -624,6 +860,58 @@ object PdfToolsEngine {
         }
     }
 
+    fun tryExtractEmbeddedPdfPageTexts(
+        context: Context,
+        sourceUri: Uri,
+        onPageProgress: (current: Int, total: Int) -> Unit = { _, _ -> },
+        isCancelled: () -> Boolean = { false },
+    ): List<String>? {
+        ensureInitialized(context)
+        val doc = try {
+            loadDocumentWithByteCount(context, sourceUri).first
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: SecurityException) {
+            throw e
+        } catch (_: Throwable) {
+            return null
+        }
+        return try {
+            extractEmbeddedPdfPageTextsFromDoc(
+                doc = doc,
+                onPageProgress = onPageProgress,
+                isCancelled = isCancelled,
+            )
+        } finally {
+            runCatching { doc.close() }
+        }
+    }
+
+    internal fun extractEmbeddedPdfPageTextsFromDoc(
+        doc: PDDocument,
+        onPageProgress: (current: Int, total: Int) -> Unit = { _, _ -> },
+        isCancelled: () -> Boolean = { false },
+    ): List<String> {
+        val totalPages = doc.numberOfPages
+        if (totalPages <= 0) return emptyList()
+        val results = ArrayList<String>(totalPages)
+        val stripper = PDFTextStripper().apply {
+            sortByPosition = true
+        }
+        for (pageIndex in 0 until totalPages) {
+            if (isCancelled()) {
+                throw CancellationException("PDF text extraction cancelled")
+            }
+            onPageProgress(pageIndex + 1, totalPages)
+            val pageNumber = pageIndex + 1
+            stripper.startPage = pageNumber
+            stripper.endPage = pageNumber
+            val stripped = runCatching { stripper.getText(doc) }.getOrNull()?.trim().orEmpty()
+            results.add(stripped)
+        }
+        return results
+    }
+
     suspend fun extractPdfPagesTextHybrid(
         context: Context,
         sourceUri: Uri,
@@ -634,36 +922,22 @@ object PdfToolsEngine {
         ensureInitialized(context)
 
         val (doc, _) = loadDocumentWithByteCount(context, sourceUri)
-        val totalPages: Int
-        val results: MutableList<String>
-        val blankPageIndices = ArrayList<Int>()
-        try {
-            totalPages = doc.numberOfPages
-            if (totalPages <= 0) return@withContext emptyList()
-
-            results = MutableList(totalPages) { "" }
-            val stripper = PDFTextStripper().apply {
-                sortByPosition = true
-            }
-            for (pageIndex in 0 until totalPages) {
-                coroutineContext.ensureActive()
-                if (isCancelled()) {
-                    throw CancellationException("PDF to Word cancelled")
-                }
-                onPageProgress(pageIndex + 1, totalPages)
-                val pageNumber = pageIndex + 1
-                stripper.startPage = pageNumber
-                stripper.endPage = pageNumber
-                val stripped = runCatching { stripper.getText(doc) }.getOrNull()?.trim().orEmpty()
-                if (stripped.isNotEmpty()) {
-                    results[pageIndex] = stripped
-                } else {
-                    blankPageIndices.add(pageIndex)
-                }
-            }
+        val results: MutableList<String> = try {
+            extractEmbeddedPdfPageTextsFromDoc(
+                doc = doc,
+                onPageProgress = onPageProgress,
+                isCancelled = {
+                    coroutineContext.ensureActive()
+                    isCancelled()
+                },
+            ).toMutableList()
         } finally {
             runCatching { doc.close() }
         }
+
+        val totalPages = results.size
+        if (totalPages <= 0) return@withContext emptyList()
+        val blankPageIndices = results.indices.filter { results[it].isBlank() }
 
         if (blankPageIndices.isNotEmpty()) {
             PageImageProcessor.withPdfRenderer(context, sourceUri) { renderer ->
@@ -697,6 +971,305 @@ object PdfToolsEngine {
         }
 
         results
+    }
+
+    fun readPdfMetadataSummary(
+        context: Context,
+        sourceUri: Uri,
+        language: AppLanguage = AppLanguage.ID,
+    ): Map<String, String> {
+        ensureInitialized(context)
+        val doc = loadDocumentWithByteCount(context, sourceUri, language).first
+        return try {
+            extractDocumentMetadataSummary(doc)
+        } finally {
+            runCatching { doc.close() }
+        }
+    }
+
+    fun sanitizePdfMetadata(
+        context: Context,
+        sourceUri: Uri,
+        outputStream: OutputStream,
+        language: AppLanguage = AppLanguage.ID,
+        isCancelled: () -> Boolean = { false },
+    ): Int {
+        if (isCancelled()) {
+            throw CancellationException("PDF metadata sanitize cancelled")
+        }
+        ensureInitialized(context)
+        val doc = loadDocumentWithByteCount(context, sourceUri, language).first
+        try {
+            val totalPages = doc.numberOfPages
+            if (totalPages <= 0) {
+                throw IOException(localizedError(context, R.string.error_pdf_empty_pages, language = language))
+            }
+            if (isCancelled()) {
+                throw CancellationException("PDF metadata sanitize cancelled")
+            }
+            stripDocumentMetadata(doc)
+            if (isCancelled()) {
+                throw CancellationException("PDF metadata sanitize cancelled")
+            }
+            doc.save(outputStream)
+            outputStream.flush()
+            return totalPages
+        } finally {
+            runCatching { doc.close() }
+        }
+    }
+
+    internal fun extractDocumentMetadataSummary(doc: PDDocument): Map<String, String> {
+        val result = LinkedHashMap<String, String>()
+        val info = doc.documentInformation
+        if (info != null) {
+            fun putIfNonBlank(label: String, value: String?) {
+                val cleaned = value?.trim()
+                if (!cleaned.isNullOrEmpty()) {
+                    result[label] = cleaned
+                }
+            }
+            putIfNonBlank("Title", info.title)
+            putIfNonBlank("Author", info.author)
+            putIfNonBlank("Subject", info.subject)
+            putIfNonBlank("Keywords", info.keywords)
+            putIfNonBlank("Creator", info.creator)
+            putIfNonBlank("Producer", info.producer)
+            putIfNonBlank("CreationDate", formatMetadataCalendar(info.creationDate))
+            putIfNonBlank("ModDate", formatMetadataCalendar(info.modificationDate))
+            putIfNonBlank("Trapped", info.trapped)
+
+            val keys = info.cosObject.keySet().orEmpty()
+            for (key in keys) {
+                if (key in STANDARD_METADATA_KEYS) continue
+                val customVal = runCatching {
+                    info.getCustomMetadataValue(key.name) ?: info.cosObject.getString(key)
+                }.getOrNull()?.trim()
+                if (!customVal.isNullOrEmpty()) {
+                    result[key.name] = customVal
+                }
+            }
+        }
+        if (doc.documentCatalog.metadata != null) {
+            result["XMP"] = "Embedded XMP"
+        }
+        return result
+    }
+
+    internal fun stripDocumentMetadata(doc: PDDocument) {
+        val info = doc.documentInformation
+        if (info != null) {
+            info.title = null
+            info.author = null
+            info.subject = null
+            info.keywords = null
+            info.creator = null
+            info.producer = null
+            info.creationDate = null
+            info.modificationDate = null
+            info.trapped = null
+            info.cosObject.clear()
+        }
+        doc.documentInformation = PDDocumentInformation()
+        doc.document.trailer.removeItem(COSName.INFO)
+        doc.documentCatalog.metadata = null
+        doc.documentCatalog.cosObject.removeItem(COSName.METADATA)
+    }
+
+    fun addPageNumbersToPdf(
+        context: Context,
+        sourceUri: Uri,
+        outputStream: OutputStream,
+        position: PdfPageNumberPosition = PdfPageNumberPosition.BOTTOM_CENTER,
+        format: PdfPageNumberFormat = PdfPageNumberFormat.PAGE_OF_TOTAL,
+        language: AppLanguage = AppLanguage.ID,
+        onPageProgress: (current: Int, total: Int) -> Unit = { _, _ -> },
+        isCancelled: () -> Boolean = { false },
+    ): Int {
+        if (isCancelled()) {
+            throw CancellationException("PDF page numbering cancelled")
+        }
+        ensureInitialized(context)
+        val doc = loadDocumentWithByteCount(context, sourceUri, language).first
+        try {
+            val totalPages = doc.numberOfPages
+            if (totalPages <= 0) {
+                throw IOException(localizedError(context, R.string.error_pdf_empty_pages, language = language))
+            }
+            stampPageNumbersOnDocument(
+                doc = doc,
+                position = position,
+                format = format,
+                onPageProgress = onPageProgress,
+                isCancelled = isCancelled,
+            )
+            if (isCancelled()) {
+                throw CancellationException("PDF page numbering cancelled")
+            }
+            doc.save(outputStream)
+            outputStream.flush()
+            return totalPages
+        } finally {
+            runCatching { doc.close() }
+        }
+    }
+
+    internal fun stampPageNumbersOnDocument(
+        doc: PDDocument,
+        position: PdfPageNumberPosition,
+        format: PdfPageNumberFormat,
+        onPageProgress: (current: Int, total: Int) -> Unit = { _, _ -> },
+        isCancelled: () -> Boolean = { false },
+    ): Int {
+        val totalPages = doc.numberOfPages
+        val font = PDType1Font.HELVETICA
+        for (pageIndex in 0 until totalPages) {
+            if (isCancelled()) {
+                throw CancellationException("PDF page numbering cancelled")
+            }
+            onPageProgress(pageIndex + 1, totalPages)
+            val page = doc.getPage(pageIndex)
+            val geometry = resolvePageVisualGeometry(page) ?: continue
+            val label = formatPdfPageNumberLabel(pageIndex + 1, totalPages, format)
+            val fontSizePt = (minOf(geometry.visualWidthPt, geometry.visualHeightPt) * 0.017f)
+                .coerceIn(9f, 14f)
+            val textWidthPt = runCatching {
+                font.getStringWidth(label) / 1000f * fontSizePt
+            }.getOrElse { label.length * fontSizePt * 0.55f }
+            val (x, y) = calculatePdfPageNumberPosition(
+                pageWidthPt = geometry.visualWidthPt,
+                pageHeightPt = geometry.visualHeightPt,
+                textWidthPt = textWidthPt,
+                position = position,
+                fontSizePt = fontSizePt,
+            )
+            PDPageContentStream(
+                doc,
+                page,
+                PDPageContentStream.AppendMode.APPEND,
+                true,
+                true,
+            ).use { contentStream ->
+                contentStream.saveGraphicsState()
+                contentStream.transform(geometry.visualToPageMatrix)
+                contentStream.beginText()
+                contentStream.setFont(font, fontSizePt)
+                contentStream.setNonStrokingColor(60f / 255f, 60f / 255f, 60f / 255f)
+                contentStream.newLineAtOffset(x, y)
+                contentStream.showText(label)
+                contentStream.endText()
+                contentStream.restoreGraphicsState()
+            }
+        }
+        return totalPages
+    }
+
+    fun redactPdf(
+        context: Context,
+        sourceUri: Uri,
+        outputStream: OutputStream,
+        redactions: List<PdfRedactionRect>,
+        language: AppLanguage = AppLanguage.ID,
+        onPageProgress: (current: Int, total: Int) -> Unit = { _, _ -> },
+        isCancelled: () -> Boolean = { false },
+    ): Int {
+        if (isCancelled()) {
+            throw CancellationException("PDF redaction cancelled")
+        }
+        ensureInitialized(context)
+
+        val srcDoc = loadDocumentWithByteCount(context, sourceUri, language).first
+        val outDoc = PDDocument(MemoryUsageSetting.setupTempFileOnly())
+        try {
+            val totalPages = srcDoc.numberOfPages
+            if (totalPages <= 0) {
+                throw IOException(localizedError(context, R.string.error_pdf_empty_pages, language = language))
+            }
+
+            val normalizedByPage = redactions
+                .mapNotNull(::normalizeRedactionRect)
+                .filter { it.pageIndex in 0 until totalPages }
+                .groupBy { it.pageIndex }
+
+            val blackPaint = Paint().apply {
+                color = Color.BLACK
+                style = Paint.Style.FILL
+                isAntiAlias = false
+            }
+
+            val writePages: (PdfRenderer?) -> Unit = { renderer ->
+                for (pageIndex in 0 until totalPages) {
+                    if (isCancelled()) {
+                        throw CancellationException("PDF redaction cancelled")
+                    }
+                    onPageProgress(pageIndex + 1, totalPages)
+                    val pageBoxes = normalizedByPage[pageIndex]
+                    if (pageBoxes.isNullOrEmpty()) {
+                        outDoc.importPage(srcDoc.getPage(pageIndex))
+                    } else {
+                        val activeRenderer = renderer
+                            ?: throw IOException(localizedError(context, R.string.error_pdf_unreadable, language = language))
+                        if (pageIndex !in 0 until activeRenderer.pageCount) {
+                            throw IOException(localizedError(context, R.string.error_pdf_unreadable, language = language))
+                        }
+                        val (pageWidthPt, pageHeightPt, bitmap) = activeRenderer.openPage(pageIndex).use { pdfPage ->
+                            val wPt = pdfPage.width.coerceAtLeast(1).toFloat()
+                            val hPt = pdfPage.height.coerceAtLeast(1).toFloat()
+                            val rendered = PageImageProcessor.renderPdfPageToBitmap(
+                                page = pdfPage,
+                                maxDimensionPx = REDACT_MAX_DIMENSION_PX,
+                                renderMode = PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY,
+                            )
+                            Triple(wPt, hPt, rendered)
+                        }
+                        try {
+                            if (isCancelled()) {
+                                throw CancellationException("PDF redaction cancelled")
+                            }
+                            val canvas = Canvas(bitmap)
+                            for (box in pageBoxes) {
+                                val px = calculateRedactionPixelRect(box, bitmap.width, bitmap.height) ?: continue
+                                canvas.drawRect(
+                                    px[0].toFloat(),
+                                    px[1].toFloat(),
+                                    px[2].toFloat(),
+                                    px[3].toFloat(),
+                                    blackPaint,
+                                )
+                            }
+                            val flattenedPage = PDPage(PDRectangle(pageWidthPt, pageHeightPt))
+                            outDoc.addPage(flattenedPage)
+                            val pdImage = JPEGFactory.createFromImage(outDoc, bitmap, REDACT_JPEG_QUALITY)
+                            PDPageContentStream(outDoc, flattenedPage).use { contentStream ->
+                                contentStream.drawImage(pdImage, 0f, 0f, pageWidthPt, pageHeightPt)
+                            }
+                        } finally {
+                            if (!bitmap.isRecycled) {
+                                bitmap.recycle()
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (normalizedByPage.isNotEmpty()) {
+                PageImageProcessor.withPdfRenderer(context, sourceUri) { renderer ->
+                    writePages(renderer)
+                }
+            } else {
+                writePages(null)
+            }
+
+            if (isCancelled()) {
+                throw CancellationException("PDF redaction cancelled")
+            }
+            outDoc.save(outputStream)
+            outputStream.flush()
+            return totalPages
+        } finally {
+            runCatching { outDoc.close() }
+            runCatching { srcDoc.close() }
+        }
     }
 
     fun protectPdfToStream(
@@ -793,12 +1366,40 @@ object PdfToolsEngine {
         outputStream: OutputStream,
         language: AppLanguage = AppLanguage.ID,
         isCancelled: () -> Boolean = { false },
+    ): Int = applyFillAndSign(
+        context = context,
+        sourceUri = sourceUri,
+        outputStream = outputStream,
+        signatures = listOf(
+            PdfSignaturePlacement(
+                bitmap = signatureBitmap,
+                pageIndex = pageIndex,
+                centerXFraction = centerXFraction,
+                centerYFraction = centerYFraction,
+                widthFraction = widthFraction,
+            ),
+        ),
+        textAnnotations = emptyList(),
+        language = language,
+        isCancelled = isCancelled,
+    )
+
+    fun applyFillAndSign(
+        context: Context,
+        sourceUri: Uri,
+        outputStream: OutputStream,
+        signatures: List<PdfSignaturePlacement> = emptyList(),
+        textAnnotations: List<PdfTextAnnotation> = emptyList(),
+        language: AppLanguage = AppLanguage.ID,
+        isCancelled: () -> Boolean = { false },
     ): Int {
         if (isCancelled()) {
             throw CancellationException("PDF signing cancelled")
         }
-        if (signatureBitmap.isRecycled || signatureBitmap.width <= 0 || signatureBitmap.height <= 0) {
-            throw IOException(localizedError(context, R.string.error_pdf_unreadable, language = language))
+        for (sig in signatures) {
+            if (sig.bitmap.isRecycled || sig.bitmap.width <= 0 || sig.bitmap.height <= 0) {
+                throw IOException(localizedError(context, R.string.error_pdf_unreadable, language = language))
+            }
         }
         ensureInitialized(context)
 
@@ -808,62 +1409,76 @@ object PdfToolsEngine {
             if (totalPages <= 0) {
                 throw IOException(localizedError(context, R.string.error_pdf_empty_pages, language = language))
             }
-            if (pageIndex !in 0 until totalPages) {
-                throw IOException(
-                    localizedError(
-                        context,
-                        R.string.error_reorder_invalid_page,
-                        pageIndex + 1,
-                        language = language,
-                    ),
-                )
+            for (sig in signatures) {
+                if (sig.pageIndex !in 0 until totalPages) {
+                    throw IOException(
+                        localizedError(
+                            context,
+                            R.string.error_reorder_invalid_page,
+                            sig.pageIndex + 1,
+                            language = language,
+                        ),
+                    )
+                }
             }
             if (isCancelled()) {
                 throw CancellationException("PDF signing cancelled")
             }
 
-            val page = doc.getPage(pageIndex)
-            val cropBox = page.cropBox?.takeIf { it.width > 0f && it.height > 0f }
-                ?: page.mediaBox?.takeIf { it.width > 0f && it.height > 0f }
-                ?: throw IOException(localizedError(context, R.string.error_pdf_unreadable, language = language))
+            val sigsByPage = signatures.groupBy { it.pageIndex }
+            val textsByPage = textAnnotations
+                .filter { it.pageIndex in 0 until totalPages && it.text.isNotBlank() }
+                .groupBy { it.pageIndex }
+            val touchedPages = (sigsByPage.keys + textsByPage.keys).sorted()
 
-            val llx = cropBox.lowerLeftX
-            val lly = cropBox.lowerLeftY
-            val cbW = cropBox.width
-            val cbH = cropBox.height
-            val rotation = PageImageProcessor.normalizeRotation(page.rotation)
-            val visualWidthPt = if (rotation == 90 || rotation == 270) cbH else cbW
-            val visualHeightPt = if (rotation == 90 || rotation == 270) cbW else cbH
+            for (pageIdx in touchedPages) {
+                if (isCancelled()) {
+                    throw CancellationException("PDF signing cancelled")
+                }
+                val page = doc.getPage(pageIdx)
+                val geometry = resolvePageVisualGeometry(page)
+                    ?: throw IOException(localizedError(context, R.string.error_pdf_unreadable, language = language))
 
-            val sigAspectRatio = signatureBitmap.width.toFloat() / signatureBitmap.height.toFloat()
-            val rect = calculateSignaturePdfRect(
-                pageWidthPt = visualWidthPt,
-                pageHeightPt = visualHeightPt,
-                sigAspectRatio = sigAspectRatio,
-                centerXFraction = centerXFraction,
-                centerYFraction = centerYFraction,
-                widthFraction = widthFraction,
-            )
+                val pageSigs = sigsByPage[pageIdx].orEmpty()
+                val pageTexts = textsByPage[pageIdx].orEmpty()
+                val pdImages = pageSigs.map { placement ->
+                    placement to LosslessFactory.createFromImage(doc, placement.bitmap)
+                }
 
-            val visualToPageMatrix = when (rotation) {
-                90 -> PdfMatrix(0f, 1f, -1f, 0f, llx + cbW, lly)
-                180 -> PdfMatrix(-1f, 0f, 0f, -1f, llx + cbW, lly + cbH)
-                270 -> PdfMatrix(0f, -1f, 1f, 0f, llx, lly + cbH)
-                else -> PdfMatrix(1f, 0f, 0f, 1f, llx, lly)
-            }
+                PDPageContentStream(
+                    doc,
+                    page,
+                    PDPageContentStream.AppendMode.APPEND,
+                    true,
+                    true,
+                ).use { contentStream ->
+                    contentStream.saveGraphicsState()
+                    contentStream.transform(geometry.visualToPageMatrix)
 
-            val pdImage = LosslessFactory.createFromImage(doc, signatureBitmap)
-            PDPageContentStream(
-                doc,
-                page,
-                PDPageContentStream.AppendMode.APPEND,
-                true,
-                true,
-            ).use { contentStream ->
-                contentStream.saveGraphicsState()
-                contentStream.transform(visualToPageMatrix)
-                contentStream.drawImage(pdImage, rect[0], rect[1], rect[2], rect[3])
-                contentStream.restoreGraphicsState()
+                    for ((placement, pdImage) in pdImages) {
+                        val sigAspectRatio = placement.bitmap.width.toFloat() / placement.bitmap.height.toFloat()
+                        val rect = calculateSignaturePdfRect(
+                            pageWidthPt = geometry.visualWidthPt,
+                            pageHeightPt = geometry.visualHeightPt,
+                            sigAspectRatio = sigAspectRatio,
+                            centerXFraction = placement.centerXFraction,
+                            centerYFraction = placement.centerYFraction,
+                            widthFraction = placement.widthFraction,
+                        )
+                        contentStream.drawImage(pdImage, rect[0], rect[1], rect[2], rect[3])
+                    }
+
+                    for (annotation in pageTexts) {
+                        drawTextAnnotation(
+                            contentStream = contentStream,
+                            annotation = annotation,
+                            pageWidthPt = geometry.visualWidthPt,
+                            pageHeightPt = geometry.visualHeightPt,
+                        )
+                    }
+
+                    contentStream.restoreGraphicsState()
+                }
             }
 
             if (isCancelled()) {
@@ -876,6 +1491,156 @@ object PdfToolsEngine {
         } finally {
             runCatching { doc.close() }
         }
+    }
+
+    internal fun stampTextAnnotationsOnDocument(
+        doc: PDDocument,
+        textAnnotations: List<PdfTextAnnotation>,
+    ): Int {
+        val totalPages = doc.numberOfPages
+        val textsByPage = textAnnotations
+            .filter { it.pageIndex in 0 until totalPages && it.text.isNotBlank() }
+            .groupBy { it.pageIndex }
+        var stampedCount = 0
+        for ((pageIdx, annotations) in textsByPage) {
+            val page = doc.getPage(pageIdx)
+            val geometry = resolvePageVisualGeometry(page) ?: continue
+            PDPageContentStream(
+                doc,
+                page,
+                PDPageContentStream.AppendMode.APPEND,
+                true,
+                true,
+            ).use { contentStream ->
+                contentStream.saveGraphicsState()
+                contentStream.transform(geometry.visualToPageMatrix)
+                for (annotation in annotations) {
+                    if (drawTextAnnotation(contentStream, annotation, geometry.visualWidthPt, geometry.visualHeightPt)) {
+                        stampedCount++
+                    }
+                }
+                contentStream.restoreGraphicsState()
+            }
+        }
+        return stampedCount
+    }
+
+    private data class PageVisualGeometry(
+        val visualWidthPt: Float,
+        val visualHeightPt: Float,
+        val visualToPageMatrix: PdfMatrix,
+    )
+
+    private fun resolvePageVisualGeometry(page: PDPage): PageVisualGeometry? {
+        val cropBox = page.cropBox?.takeIf { it.width > 0f && it.height > 0f }
+            ?: page.mediaBox?.takeIf { it.width > 0f && it.height > 0f }
+            ?: return null
+        val llx = cropBox.lowerLeftX
+        val lly = cropBox.lowerLeftY
+        val cbW = cropBox.width
+        val cbH = cropBox.height
+        val rotation = PageImageProcessor.normalizeRotation(page.rotation)
+        val visualWidthPt = if (rotation == 90 || rotation == 270) cbH else cbW
+        val visualHeightPt = if (rotation == 90 || rotation == 270) cbW else cbH
+        val visualToPageMatrix = when (rotation) {
+            90 -> PdfMatrix(0f, 1f, -1f, 0f, llx + cbW, lly)
+            180 -> PdfMatrix(-1f, 0f, 0f, -1f, llx + cbW, lly + cbH)
+            270 -> PdfMatrix(0f, -1f, 1f, 0f, llx, lly + cbH)
+            else -> PdfMatrix(1f, 0f, 0f, 1f, llx, lly)
+        }
+        return PageVisualGeometry(
+            visualWidthPt = visualWidthPt,
+            visualHeightPt = visualHeightPt,
+            visualToPageMatrix = visualToPageMatrix,
+        )
+    }
+
+    private fun drawTextAnnotation(
+        contentStream: PDPageContentStream,
+        annotation: PdfTextAnnotation,
+        pageWidthPt: Float,
+        pageHeightPt: Float,
+    ): Boolean {
+        val trimmed = annotation.text.trim()
+        if (trimmed.isEmpty()) return false
+
+        val fontSizePt = (if (annotation.fontSizePt.isFinite()) annotation.fontSizePt else 14f)
+            .coerceIn(6f, 72f)
+        val inkR = if (annotation.isBlueInk) 22f / 255f else 18f / 255f
+        val inkG = if (annotation.isBlueInk) 74f / 255f else 24f / 255f
+        val inkB = if (annotation.isBlueInk) 168f / 255f else 38f / 255f
+
+        if (isCheckmarkOnlyText(trimmed)) {
+            val box = calculateCheckmarkPdfBox(
+                pageWidthPt = pageWidthPt,
+                pageHeightPt = pageHeightPt,
+                normalizedX = annotation.normalizedX,
+                normalizedY = annotation.normalizedY,
+                fontSizePt = fontSizePt,
+            )
+            val x = box[0]
+            val y = box[1]
+            val size = box[2]
+            if (size <= 0f) return false
+            contentStream.saveGraphicsState()
+            contentStream.setStrokingColor(inkR, inkG, inkB)
+            contentStream.setLineWidth((fontSizePt * 0.15f).coerceIn(1.2f, 4.5f))
+            contentStream.setLineCapStyle(1)
+            contentStream.setLineJoinStyle(1)
+            contentStream.moveTo(x + size * 0.14f, y + size * 0.48f)
+            contentStream.lineTo(x + size * 0.40f, y + size * 0.18f)
+            contentStream.lineTo(x + size * 0.88f, y + size * 0.82f)
+            contentStream.stroke()
+            contentStream.restoreGraphicsState()
+            return true
+        }
+
+        val font = PDType1Font.HELVETICA
+        val safeText = encodeSafeForWinAnsiFont(sanitizePdfWinAnsiText(trimmed), font)
+        if (safeText.isEmpty()) return false
+
+        val textWidthPt = runCatching {
+            font.getStringWidth(safeText) / 1000f * fontSizePt
+        }.getOrElse { safeText.length * fontSizePt * 0.52f }
+
+        val (x, baselineY) = calculateTextAnnotationPosition(
+            pageWidthPt = pageWidthPt,
+            pageHeightPt = pageHeightPt,
+            textWidthPt = textWidthPt,
+            fontSizePt = fontSizePt,
+            normalizedX = annotation.normalizedX,
+            normalizedY = annotation.normalizedY,
+        )
+
+        contentStream.beginText()
+        contentStream.setFont(font, fontSizePt)
+        contentStream.setNonStrokingColor(inkR, inkG, inkB)
+        contentStream.newLineAtOffset(x, baselineY)
+        contentStream.showText(safeText)
+        contentStream.endText()
+        return true
+    }
+
+    private fun encodeSafeForWinAnsiFont(text: String, font: PDType1Font): String {
+        if (text.isEmpty()) return ""
+        val sb = StringBuilder(text.length)
+        for (ch in text) {
+            val canEncode = runCatching {
+                font.encode(ch.toString())
+                true
+            }.getOrDefault(false)
+            if (canEncode) {
+                sb.append(ch)
+            }
+        }
+        return sb.toString().trim()
+    }
+
+    private fun formatMetadataCalendar(calendar: Calendar?): String? {
+        if (calendar == null) return null
+        return runCatching {
+            SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(calendar.time)
+        }.getOrNull()
     }
 
     private fun compressResources(

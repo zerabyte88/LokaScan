@@ -3,16 +3,21 @@ package com.local.lokascan
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.pdf.PdfRenderer
+import android.media.ExifInterface
 import android.net.Uri
+import androidx.compose.runtime.Immutable
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
-import androidx.compose.runtime.Immutable
+import java.io.File
+import java.io.InputStream
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 
@@ -64,8 +69,28 @@ object OcrEngine {
 
     suspend fun extractText(context: Context, imageUri: Uri): String = withContext(Dispatchers.IO) {
         coroutineContext.ensureActive()
-        val image = InputImage.fromFilePath(context, imageUri)
-        recognize(image)
+        val downsampled = PageImageProcessor.decodeTransformedBitmap(
+            context = context,
+            uri = imageUri,
+            rotationDegrees = 0,
+            filter = PageFilter.ORIGINAL,
+            maxDimensionPx = OCR_MAX_DIMENSION_PX,
+            preferRgb565 = false,
+        )
+        if (downsampled != null) {
+            try {
+                coroutineContext.ensureActive()
+                val exifRotation = readExifRotationDegrees(context, imageUri)
+                recognize(InputImage.fromBitmap(downsampled, exifRotation))
+            } finally {
+                if (!downsampled.isRecycled) {
+                    downsampled.recycle()
+                }
+            }
+        } else {
+            val image = InputImage.fromFilePath(context, imageUri)
+            recognize(image)
+        }
     }
 
     suspend fun extractFromImageUris(
@@ -91,6 +116,53 @@ object OcrEngine {
         onPageProgress: (current: Int, total: Int) -> Unit = { _, _ -> },
     ): String = withContext(Dispatchers.IO) {
         coroutineContext.ensureActive()
+        val embeddedTexts = try {
+            PdfToolsEngine.tryExtractEmbeddedPdfPageTexts(
+                context = context,
+                sourceUri = pdfUri,
+                onPageProgress = onPageProgress,
+                isCancelled = { !coroutineContext.isActive },
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: SecurityException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
+
+        if (embeddedTexts != null) {
+            val total = embeddedTexts.size
+            if (total <= 0) return@withContext ""
+            val pageTexts = embeddedTexts.toMutableList()
+            val blankPageIndices = pageTexts.indices.filter { pageTexts[it].isBlank() }
+            if (blankPageIndices.isNotEmpty()) {
+                PageImageProcessor.withPdfRenderer(context, pdfUri) { renderer ->
+                    for (index in blankPageIndices) {
+                        coroutineContext.ensureActive()
+                        if (index !in 0 until renderer.pageCount) continue
+                        onPageProgress(index + 1, total)
+                        val bitmap = renderer.openPage(index).use { page ->
+                            PageImageProcessor.renderPdfPageToBitmap(
+                                page = page,
+                                maxDimensionPx = OCR_MAX_DIMENSION_PX,
+                                renderMode = PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY,
+                            )
+                        }
+                        try {
+                            coroutineContext.ensureActive()
+                            pageTexts[index] = extractBitmap(bitmap)
+                        } finally {
+                            if (!bitmap.isRecycled) {
+                                bitmap.recycle()
+                            }
+                        }
+                    }
+                }
+            }
+            return@withContext formatOcrPages(pageTexts, language)
+        }
+
         PageImageProcessor.withPdfRenderer(context, pdfUri) { renderer ->
             val total = renderer.pageCount
             if (total <= 0) return@withPdfRenderer ""
@@ -116,6 +188,39 @@ object OcrEngine {
             }
             formatOcrPages(pageTexts, language)
         }
+    }
+
+    internal fun resolveExifRotationDegrees(exifOrientation: Int): Int = when (exifOrientation) {
+        ExifInterface.ORIENTATION_ROTATE_90 -> 90
+        ExifInterface.ORIENTATION_ROTATE_180 -> 180
+        ExifInterface.ORIENTATION_ROTATE_270 -> 270
+        else -> 0
+    }
+
+    private fun readExifRotationDegrees(context: Context, uri: Uri): Int {
+        val orientation = runCatching {
+            openImageInputStream(context, uri)?.use { stream ->
+                ExifInterface(stream).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL,
+                )
+            }
+        }.getOrNull() ?: return 0
+        return resolveExifRotationDegrees(orientation)
+    }
+
+    private fun openImageInputStream(context: Context, uri: Uri): InputStream? {
+        val contentStream = runCatching {
+            context.contentResolver.openInputStream(uri)
+        }.getOrNull()
+        if (contentStream != null) return contentStream
+        if (uri.scheme == "file") {
+            val file = uri.path?.let(::File)?.takeIf { it.isFile }
+            if (file != null) {
+                return runCatching { file.inputStream() }.getOrNull()
+            }
+        }
+        return null
     }
 
     private suspend fun recognize(image: InputImage): String = recognizeRaw(image).text.trim()

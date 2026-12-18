@@ -10,16 +10,19 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import androidx.annotation.StringRes
+import androidx.compose.runtime.Immutable
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.pow
@@ -47,6 +50,143 @@ enum class PdfPaperSize {
     F4,
     FIT_IMAGE,
 }
+
+/**
+ * Normalized crop rectangle in rotated display space (0f..1f on both axes).
+ * Applied after quarter-turn rotation so preview coordinates match exported PDF/JPEG 1:1.
+ */
+@Immutable
+data class PageCropRect(
+    val left: Float = 0f,
+    val top: Float = 0f,
+    val right: Float = 1f,
+    val bottom: Float = 1f,
+) {
+    val width: Float
+        get() = (right - left).coerceAtLeast(0f)
+
+    val height: Float
+        get() = (bottom - top).coerceAtLeast(0f)
+
+    val isFullFrame: Boolean
+        get() = left <= FULL_FRAME_EPSILON &&
+            top <= FULL_FRAME_EPSILON &&
+            right >= 1f - FULL_FRAME_EPSILON &&
+            bottom >= 1f - FULL_FRAME_EPSILON
+
+    fun normalized(minSize: Float = MIN_CROP_SIZE): PageCropRect {
+        val safeMin = minSize.coerceIn(0.05f, 1f)
+        var l = left.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
+        var t = top.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
+        var r = right.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 1f
+        var b = bottom.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 1f
+
+        if (l > r) {
+            val tmp = l
+            l = r
+            r = tmp
+        }
+        if (t > b) {
+            val tmp = t
+            t = b
+            b = tmp
+        }
+
+        if (r - l < safeMin) {
+            val centerX = ((l + r) * 0.5f).coerceIn(safeMin * 0.5f, 1f - safeMin * 0.5f)
+            l = (centerX - safeMin * 0.5f).coerceIn(0f, 1f - safeMin)
+            r = (l + safeMin).coerceAtMost(1f)
+        }
+        if (b - t < safeMin) {
+            val centerY = ((t + b) * 0.5f).coerceIn(safeMin * 0.5f, 1f - safeMin * 0.5f)
+            t = (centerY - safeMin * 0.5f).coerceIn(0f, 1f - safeMin)
+            b = (t + safeMin).coerceAtMost(1f)
+        }
+
+        return PageCropRect(left = l, top = t, right = r, bottom = b)
+    }
+
+    fun rotateClockwise(degrees: Int): PageCropRect {
+        val norm = normalized()
+        if (norm.isFullFrame) return FULL
+        return when (PageImageProcessor.normalizeRotation(degrees)) {
+            90 -> PageCropRect(
+                left = 1f - norm.bottom,
+                top = norm.left,
+                right = 1f - norm.top,
+                bottom = norm.right,
+            ).normalized()
+            180 -> PageCropRect(
+                left = 1f - norm.right,
+                top = 1f - norm.bottom,
+                right = 1f - norm.left,
+                bottom = 1f - norm.top,
+            ).normalized()
+            270 -> PageCropRect(
+                left = norm.top,
+                top = 1f - norm.right,
+                right = norm.bottom,
+                bottom = 1f - norm.left,
+            ).normalized()
+            else -> norm
+        }
+    }
+
+    companion object {
+        const val MIN_CROP_SIZE: Float = 0.1f
+        private const val FULL_FRAME_EPSILON: Float = 0.002f
+        val FULL: PageCropRect = PageCropRect()
+    }
+}
+
+/**
+ * Per-page manual adjustments applied on top of [PageFilter] and rotation.
+ * - [brightness]: normalized shift in [-0.5f, 0.5f] (0f = neutral).
+ * - [contrast]: multiplier around mid-gray in [0.5f, 1.8f] (1f = neutral).
+ * - [cropRect]: normalized crop box in rotated display space.
+ */
+@Immutable
+data class PageAdjustments(
+    val brightness: Float = 0f,
+    val contrast: Float = 1f,
+    val cropRect: PageCropRect = PageCropRect.FULL,
+) {
+    val hasDefaultTone: Boolean
+        get() = abs(brightness) <= TONE_EPSILON && abs(contrast - 1f) <= TONE_EPSILON
+
+    val isDefault: Boolean
+        get() = hasDefaultTone && cropRect.isFullFrame
+
+    fun normalized(): PageAdjustments {
+        val safeBrightness = brightness.takeIf { it.isFinite() }
+            ?.coerceIn(MIN_BRIGHTNESS, MAX_BRIGHTNESS)
+            ?: 0f
+        val safeContrast = contrast.takeIf { it.isFinite() }
+            ?.coerceIn(MIN_CONTRAST, MAX_CONTRAST)
+            ?: 1f
+        return PageAdjustments(
+            brightness = if (abs(safeBrightness) <= TONE_EPSILON) 0f else safeBrightness,
+            contrast = if (abs(safeContrast - 1f) <= TONE_EPSILON) 1f else safeContrast,
+            cropRect = cropRect.normalized(),
+        )
+    }
+
+    companion object {
+        const val MIN_BRIGHTNESS: Float = -0.5f
+        const val MAX_BRIGHTNESS: Float = 0.5f
+        const val MIN_CONTRAST: Float = 0.5f
+        const val MAX_CONTRAST: Float = 1.8f
+        private const val TONE_EPSILON: Float = 0.005f
+        val DEFAULT: PageAdjustments = PageAdjustments()
+    }
+}
+
+@Immutable
+data class ScanPageNumberOptions(
+    val enabled: Boolean = false,
+    val bottomRight: Boolean = false,
+    val includeTotal: Boolean = true,
+)
 
 object PageImageProcessor {
     private val WHITESPACE_RUN_REGEX = Regex("\\s+")
@@ -157,6 +297,90 @@ object PageImageProcessor {
         }
     }
 
+    fun formatPageNumberLabel(
+        pageNumber: Int,
+        totalPages: Int,
+        includeTotal: Boolean = true,
+    ): String {
+        val safePage = pageNumber.coerceAtLeast(1)
+        val safeTotal = totalPages.coerceAtLeast(safePage)
+        return if (includeTotal) "$safePage / $safeTotal" else "$safePage"
+    }
+
+    fun drawPageNumberOnCanvas(
+        canvas: Canvas,
+        pageWidth: Int,
+        pageHeight: Int,
+        pageNumber: Int,
+        totalPages: Int,
+        options: ScanPageNumberOptions,
+    ) {
+        if (!options.enabled || pageWidth <= 0 || pageHeight <= 0 || pageNumber <= 0 || totalPages <= 0) {
+            return
+        }
+
+        val label = formatPageNumberLabel(
+            pageNumber = pageNumber,
+            totalPages = totalPages,
+            includeTotal = options.includeTotal,
+        )
+        val minDim = minOf(pageWidth, pageHeight).toFloat()
+        val textSizePx = (minDim * 0.018f).coerceIn(11f, 28f)
+        val sideMargin = (minDim * 0.032f).coerceIn(14f, 48f)
+        val bottomMargin = (minDim * 0.016f).coerceIn(8f, 24f)
+
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(215, 38, 43, 52)
+            textSize = textSizePx
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+            textAlign = if (options.bottomRight) Paint.Align.RIGHT else Paint.Align.CENTER
+        }
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(205, 255, 255, 255)
+            style = Paint.Style.FILL
+        }
+
+        val fm = textPaint.fontMetrics
+        val padX = textSizePx * 0.55f
+        val padY = textSizePx * 0.28f
+        val cornerRadius = textSizePx * 0.35f
+
+        val textWidth = textPaint.measureText(label)
+        val anchorX = if (options.bottomRight) pageWidth - sideMargin else pageWidth / 2f
+        val baselineY = (pageHeight - bottomMargin - fm.descent - padY)
+            .coerceAtLeast(-fm.ascent + padY)
+
+        val textLeft = if (options.bottomRight) anchorX - textWidth else anchorX - textWidth / 2f
+        val textRight = textLeft + textWidth
+        val pillRect = RectF(
+            (textLeft - padX).coerceAtLeast(0f),
+            (baselineY + fm.ascent - padY).coerceAtLeast(0f),
+            (textRight + padX).coerceAtMost(pageWidth.toFloat()),
+            (baselineY + fm.descent + padY).coerceAtMost(pageHeight.toFloat()),
+        )
+
+        canvas.drawRoundRect(pillRect, cornerRadius, cornerRadius, bgPaint)
+        canvas.drawText(label, anchorX, baselineY, textPaint)
+    }
+
+    fun calculateCropPixelBounds(
+        width: Int,
+        height: Int,
+        cropRect: PageCropRect,
+    ): IntArray {
+        val safeW = width.coerceAtLeast(1)
+        val safeH = height.coerceAtLeast(1)
+        val normalized = cropRect.normalized()
+        if (normalized.isFullFrame) {
+            return intArrayOf(0, 0, safeW, safeH)
+        }
+        val left = (normalized.left * safeW).roundToInt().coerceIn(0, safeW - 1)
+        val top = (normalized.top * safeH).roundToInt().coerceIn(0, safeH - 1)
+        val right = (normalized.right * safeW).roundToInt().coerceIn(left + 1, safeW)
+        val bottom = (normalized.bottom * safeH).roundToInt().coerceIn(top + 1, safeH)
+        return intArrayOf(left, top, right, bottom)
+    }
+
     fun normalizeRotation(degrees: Int): Int {
         val normalized = ((degrees % 360) + 360) % 360
         return ((normalized + 45) / 90 * 90) % 360
@@ -227,6 +451,45 @@ object PageImageProcessor {
         )
     }
 
+    fun adjustmentColorMatrixValues(adjustments: PageAdjustments): FloatArray? {
+        val normalized = adjustments.normalized()
+        if (normalized.hasDefaultTone) return null
+        val scale = normalized.contrast
+        val offset = 128f * (1f - scale) + normalized.brightness * 255f
+        return contrastMatrixValues(scale = scale, brightnessOffset = offset)
+    }
+
+    fun combinedColorMatrixValues(
+        filter: PageFilter,
+        adjustments: PageAdjustments = PageAdjustments.DEFAULT,
+    ): FloatArray? {
+        val filterMatrix = filterColorMatrixValues(filter)
+        val adjustMatrix = adjustmentColorMatrixValues(adjustments)
+        return when {
+            filterMatrix == null -> adjustMatrix
+            adjustMatrix == null -> filterMatrix
+            else -> concatColorMatrices(post = adjustMatrix, base = filterMatrix)
+        }
+    }
+
+    internal fun buildToneAdjustmentLut(adjustments: PageAdjustments): IntArray? {
+        val normalized = adjustments.normalized()
+        if (normalized.hasDefaultTone) return null
+        val scale = normalized.contrast
+        val offset = 128f * (1f - scale) + normalized.brightness * 255f
+        return IntArray(256) { v ->
+            (v * scale + offset).roundToInt().coerceIn(0, 255)
+        }
+    }
+
+    /**
+     * Decodes and transforms a scanned page in deterministic order:
+     * 1. Rotate by quarter-turn [rotationDegrees].
+     * 2. Crop in rotated display space using [adjustments.cropRect].
+     * 3. Scale so the cropped longest edge fits within [maxDimensionPx].
+     * 4. Apply [filter] (ColorMatrix or local background-division filter).
+     * 5. Apply manual brightness and contrast from [adjustments].
+     */
     fun decodeTransformedBitmap(
         context: Context,
         uri: Uri,
@@ -234,6 +497,7 @@ object PageImageProcessor {
         filter: PageFilter,
         maxDimensionPx: Int,
         preferRgb565: Boolean = false,
+        adjustments: PageAdjustments = PageAdjustments.DEFAULT,
     ): Bitmap? {
         val boundsOptions = BitmapFactory.Options().apply {
             inJustDecodeBounds = true
@@ -248,10 +512,20 @@ object PageImageProcessor {
         if (srcWidth <= 0 || srcHeight <= 0) return null
 
         val safeMaxDim = maxDimensionPx.coerceAtLeast(1)
+        val normalizedAdjustments = adjustments.normalized()
+        val crop = normalizedAdjustments.cropRect
+        val hasCrop = !crop.isFullFrame
+        val decodeTargetDim = if (hasCrop) {
+            val cropSpan = max(crop.width, crop.height).coerceAtLeast(0.25f)
+            (safeMaxDim / cropSpan).roundToInt().coerceAtMost(safeMaxDim * 2)
+        } else {
+            safeMaxDim
+        }
+
         val bitmapConfig = if (preferRgb565) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
         val localProcessing = requiresLocalProcessing(filter)
         val decodeOptions = BitmapFactory.Options().apply {
-            inSampleSize = calculateInSampleSize(srcWidth, srcHeight, safeMaxDim)
+            inSampleSize = calculateInSampleSize(srcWidth, srcHeight, decodeTargetDim)
             inPreferredConfig = bitmapConfig
             inMutable = localProcessing
         }
@@ -264,13 +538,29 @@ object PageImageProcessor {
         val normalizedRotation = normalizeRotation(rotationDegrees)
         val decodedWidth = decoded.width
         val decodedHeight = decoded.height
-        val longestEdge = max(decodedWidth, decodedHeight)
-        val needsScale = longestEdge > safeMaxDim
-        val colorMatrix = if (localProcessing) null else buildFilterMatrix(filter)
+        val swapDimensions = normalizedRotation == 90 || normalizedRotation == 270
+        val rotWidth = if (swapDimensions) decodedHeight else decodedWidth
+        val rotHeight = if (swapDimensions) decodedWidth else decodedHeight
+
+        val cropBounds = calculateCropPixelBounds(rotWidth, rotHeight, crop)
+        val cropLeft = cropBounds[0]
+        val cropTop = cropBounds[1]
+        val cropWidth = (cropBounds[2] - cropBounds[0]).coerceAtLeast(1)
+        val cropHeight = (cropBounds[3] - cropBounds[1]).coerceAtLeast(1)
+
+        val longestCroppedEdge = max(cropWidth, cropHeight)
+        val needsScale = longestCroppedEdge > safeMaxDim
+        val colorMatrix = if (localProcessing) {
+            null
+        } else {
+            combinedColorMatrixValues(filter, normalizedAdjustments)?.let(::ColorMatrix)
+        }
+        val toneLut = if (localProcessing) buildToneAdjustmentLut(normalizedAdjustments) else null
         val needsConfigConversion = preferRgb565 && decoded.config != Bitmap.Config.RGB_565
         val needsTransformPass =
             needsScale ||
                 normalizedRotation != 0 ||
+                hasCrop ||
                 colorMatrix != null ||
                 needsConfigConversion ||
                 (localProcessing && !decoded.isMutable)
@@ -278,35 +568,34 @@ object PageImageProcessor {
         val workingBitmap: Bitmap = if (!needsTransformPass) {
             decoded
         } else {
-            val scaledWidth: Int
-            val scaledHeight: Int
+            val outWidth: Int
+            val outHeight: Int
             if (needsScale) {
-                val scale = safeMaxDim.toFloat() / longestEdge.toFloat()
-                scaledWidth = (decodedWidth * scale).roundToInt().coerceAtLeast(1)
-                scaledHeight = (decodedHeight * scale).roundToInt().coerceAtLeast(1)
+                val scale = safeMaxDim.toFloat() / longestCroppedEdge.toFloat()
+                outWidth = (cropWidth * scale).roundToInt().coerceAtLeast(1)
+                outHeight = (cropHeight * scale).roundToInt().coerceAtLeast(1)
             } else {
-                scaledWidth = decodedWidth
-                scaledHeight = decodedHeight
+                outWidth = cropWidth
+                outHeight = cropHeight
             }
 
-            val swapDimensions = normalizedRotation == 90 || normalizedRotation == 270
-            val outWidth = if (swapDimensions) scaledHeight else scaledWidth
-            val outHeight = if (swapDimensions) scaledWidth else scaledHeight
-
             val matrix = Matrix().apply {
-                if (needsScale) {
-                    postScale(
-                        scaledWidth.toFloat() / decodedWidth.toFloat(),
-                        scaledHeight.toFloat() / decodedHeight.toFloat(),
-                    )
-                }
                 if (normalizedRotation != 0) {
                     postRotate(normalizedRotation.toFloat())
                     when (normalizedRotation) {
-                        90 -> postTranslate(outWidth.toFloat(), 0f)
-                        180 -> postTranslate(outWidth.toFloat(), outHeight.toFloat())
-                        270 -> postTranslate(0f, outHeight.toFloat())
+                        90 -> postTranslate(rotWidth.toFloat(), 0f)
+                        180 -> postTranslate(rotWidth.toFloat(), rotHeight.toFloat())
+                        270 -> postTranslate(0f, rotHeight.toFloat())
                     }
+                }
+                if (hasCrop) {
+                    postTranslate(-cropLeft.toFloat(), -cropTop.toFloat())
+                }
+                if (outWidth != cropWidth || outHeight != cropHeight) {
+                    postScale(
+                        outWidth.toFloat() / cropWidth.toFloat(),
+                        outHeight.toFloat() / cropHeight.toFloat(),
+                    )
                 }
             }
 
@@ -345,6 +634,9 @@ object PageImageProcessor {
 
         return try {
             applyLocalDocumentFilter(workingBitmap, filter)
+            if (toneLut != null) {
+                applyToneAdjustmentLut(workingBitmap, toneLut)
+            }
             workingBitmap
         } catch (t: Throwable) {
             if (!workingBitmap.isRecycled) {
@@ -435,6 +727,8 @@ object PageImageProcessor {
         watermarkText: String = "",
         paperSize: PdfPaperSize = PdfPaperSize.A4,
         searchablePdf: Boolean = false,
+        pageNumberOptions: ScanPageNumberOptions = ScanPageNumberOptions(),
+        pageAdjustments: (ScannedPage) -> PageAdjustments = { PageAdjustments.DEFAULT },
     ) {
         if (pages.isEmpty()) {
             throw IOException(localizedError(context, language, R.string.error_no_pages_for_pdf))
@@ -459,6 +753,7 @@ object PageImageProcessor {
                             filter = page.filter,
                             maxDimensionPx = quality.longSidePx,
                             preferRgb565 = quality.preferRgb565 && !searchablePdf,
+                            adjustments = pageAdjustments(page),
                         ) ?: throw IOException(
                             localizedError(
                                 context,
@@ -527,6 +822,16 @@ object PageImageProcessor {
                                     text = cleanWatermark,
                                 )
                             }
+                            if (pageNumberOptions.enabled) {
+                                drawPageNumberOnCanvas(
+                                    canvas = pdfPage.canvas,
+                                    pageWidth = pageWidth,
+                                    pageHeight = pageHeight,
+                                    pageNumber = index + 1,
+                                    totalPages = pages.size,
+                                    options = pageNumberOptions,
+                                )
+                            }
                             pdfDocument.finishPage(pdfPage)
                         } finally {
                             if (!bitmap.isRecycled) {
@@ -555,7 +860,8 @@ object PageImageProcessor {
                     val slotMaxDim = max(topSlot[2] - topSlot[0], topSlot[3] - topSlot[1])
 
                     var inputPageIndex = 0
-                    pages.chunked(2).forEachIndexed { sheetIndex, chunk ->
+                    val chunks = pages.chunked(2)
+                    chunks.forEachIndexed { sheetIndex, chunk ->
                         val decodedBitmaps = ArrayList<Bitmap>(chunk.size)
                         val decodedOcrLines = ArrayList<List<OcrTextLine>>(chunk.size)
                         try {
@@ -572,6 +878,7 @@ object PageImageProcessor {
                                     filter = page.filter,
                                     maxDimensionPx = slotMaxDim,
                                     preferRgb565 = quality.preferRgb565 && !searchablePdf,
+                                    adjustments = pageAdjustments(page),
                                 ) ?: throw IOException(
                                     localizedError(
                                         context,
@@ -640,6 +947,16 @@ object PageImageProcessor {
                                     pageWidth = pageWidth,
                                     pageHeight = pageHeight,
                                     text = cleanWatermark,
+                                )
+                            }
+                            if (pageNumberOptions.enabled) {
+                                drawPageNumberOnCanvas(
+                                    canvas = pdfPage.canvas,
+                                    pageWidth = pageWidth,
+                                    pageHeight = pageHeight,
+                                    pageNumber = sheetIndex + 1,
+                                    totalPages = chunks.size,
+                                    options = pageNumberOptions,
                                 )
                             }
                             pdfDocument.finishPage(pdfPage)
@@ -904,6 +1221,7 @@ object PageImageProcessor {
         outputStream: OutputStream,
         maxDimensionPx: Int = 2048,
         jpegQuality: Int = 92,
+        adjustments: PageAdjustments = PageAdjustments.DEFAULT,
     ): Boolean {
         val bitmap = decodeTransformedBitmap(
             context = context,
@@ -912,6 +1230,7 @@ object PageImageProcessor {
             filter = page.filter,
             maxDimensionPx = maxDimensionPx,
             preferRgb565 = false,
+            adjustments = adjustments,
         ) ?: return false
 
         return try {
@@ -1017,6 +1336,23 @@ object PageImageProcessor {
             applyLocalGrayscaleDocument(pixels, width, height, bgW, bgH, xIdx0, xIdx1, xFrac, lut)
         }
 
+        bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
+    }
+
+    private fun applyToneAdjustmentLut(bitmap: Bitmap, lut: IntArray) {
+        val width = bitmap.width
+        val height = bitmap.height
+        if (width <= 0 || height <= 0) return
+        val pixels = IntArray(width * height)
+        bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+        for (i in pixels.indices) {
+            val p = pixels[i]
+            val a = p and (0xFF shl 24)
+            val r = lut[(p shr 16) and 0xFF]
+            val g = lut[(p shr 8) and 0xFF]
+            val b = lut[p and 0xFF]
+            pixels[i] = a or (r shl 16) or (g shl 8) or b
+        }
         bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
     }
 
@@ -1402,9 +1738,6 @@ object PageImageProcessor {
         }
         return inSampleSize
     }
-
-    private fun buildFilterMatrix(filter: PageFilter): ColorMatrix? =
-        filterColorMatrixValues(filter)?.let(::ColorMatrix)
 
     private fun saturationMatrixValues(sat: Float): FloatArray {
         val invSat = 1f - sat

@@ -44,7 +44,7 @@ jobs:
       - name: Run unit tests and build debug APK
         run: ./gradlew testDebugUnitTest assembleDebug --no-daemon
 
-      - name: Verify offline manifest and arm64-v8a only (debug)
+      - name: Verify offline manifest and ARM ABIs (debug)
         run: |
           set -euo pipefail
 
@@ -59,13 +59,20 @@ jobs:
 
           DEBUG_APK="app/build/outputs/apk/debug/app-debug.apk"
           test -f "$DEBUG_APK"
-          BAD_ABIS=$(unzip -Z1 "$DEBUG_APK" | awk -F/ '$1 == "lib" && $2 != "" && $2 != "arm64-v8a" { print $2 }' | sort -u)
+          ABIS=$(unzip -Z1 "$DEBUG_APK" | awk -F/ '$1 == "lib" && $2 != "" { print $2 }' | sort -u)
+          BAD_ABIS=$(printf '%s\n' "$ABIS" | grep -Ev '^(arm64-v8a|armeabi-v7a)$' || true)
           if [ -n "$BAD_ABIS" ]; then
-            echo "::error::Non-arm64-v8a native libraries found in $DEBUG_APK: $BAD_ABIS"
+            echo "::error::Unexpected native ABIs found in $DEBUG_APK: $BAD_ABIS"
             exit 1
           fi
+          for abi in arm64-v8a armeabi-v7a; do
+            if ! printf '%s\n' "$ABIS" | grep -qx "$abi"; then
+              echo "::error::Missing expected ABI '$abi' in $DEBUG_APK"
+              exit 1
+            fi
+          done
           echo "Verified debug APK native ABIs:"
-          unzip -Z1 "$DEBUG_APK" | awk -F/ '$1 == "lib" && $2 != "" { print $2 }' | sort -u
+          printf '%s\n' "$ABIS"
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
@@ -107,13 +114,20 @@ jobs:
 
           RELEASE_APK="app/build/outputs/apk/release/app-release.apk"
           test -f "$RELEASE_APK"
-          BAD_ABIS=$(unzip -Z1 "$RELEASE_APK" | awk -F/ '$1 == "lib" && $2 != "" && $2 != "arm64-v8a" { print $2 }' | sort -u)
+          ABIS=$(unzip -Z1 "$RELEASE_APK" | awk -F/ '$1 == "lib" && $2 != "" { print $2 }' | sort -u)
+          BAD_ABIS=$(printf '%s\n' "$ABIS" | grep -Ev '^(arm64-v8a|armeabi-v7a)$' || true)
           if [ -n "$BAD_ABIS" ]; then
-            echo "::error::Non-arm64-v8a native libraries found in $RELEASE_APK: $BAD_ABIS"
+            echo "::error::Unexpected native ABIs found in $RELEASE_APK: $BAD_ABIS"
             exit 1
           fi
+          for abi in arm64-v8a armeabi-v7a; do
+            if ! printf '%s\n' "$ABIS" | grep -qx "$abi"; then
+              echo "::error::Missing expected ABI '$abi' in $RELEASE_APK"
+              exit 1
+            fi
+          done
           echo "Verified release APK native ABIs:"
-          unzip -Z1 "$RELEASE_APK" | awk -F/ '$1 == "lib" && $2 != "" { print $2 }' | sort -u
+          printf '%s\n' "$ABIS"
 
       - name: Package versioned release APK and SHA-256 checksum
         id: package_release
@@ -126,7 +140,7 @@ jobs:
             exit 1
           fi
 
-          APK_NAME="LokaScan-v${VERSION}-arm64-v8a.apk"
+          APK_NAME="LokaScan-v${VERSION}.apk"
           RELEASE_DIR="app/build/outputs/apk/release"
           cp "${RELEASE_DIR}/app-release.apk" "${RELEASE_DIR}/${APK_NAME}"
           (

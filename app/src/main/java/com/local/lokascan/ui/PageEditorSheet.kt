@@ -1,10 +1,13 @@
 package com.local.lokascan.ui
 
+import android.content.Context
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
@@ -32,11 +35,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.RotateRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.RotateRight
 import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -46,41 +49,53 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.local.lokascan.PageAdjustments
+import com.local.lokascan.PageCropRect
 import com.local.lokascan.PageFilter
 import com.local.lokascan.PageImageProcessor
 import com.local.lokascan.R
@@ -89,9 +104,77 @@ import com.local.lokascan.ui.theme.LokaMonoTabularStyle
 import com.local.lokascan.ui.theme.LokaTheme
 import com.local.lokascan.ui.theme.withTabularFigures
 import java.util.Locale
+import kotlin.math.hypot
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private const val EDITOR_PREVIEW_MAX_DIMENSION_PX = 960
 private const val ZOOM_PREVIEW_MAX_DIMENSION_PX = 1600
+
+private enum class PageEditorTab {
+    FILTER,
+    ADJUST,
+    CROP,
+}
+
+private enum class CropDragHandle {
+    TOP_LEFT,
+    TOP_RIGHT,
+    BOTTOM_LEFT,
+    BOTTOM_RIGHT,
+    MOVE,
+}
+
+@Immutable
+data class PageEditorLabels(
+    val tabFilter: String,
+    val tabAdjust: String,
+    val tabCrop: String,
+    val brightnessLabel: String,
+    val contrastLabel: String,
+    val resetAdjustments: String,
+    val cropHint: String,
+    val resetCrop: String,
+    val applyAdjustmentsToAll: String,
+)
+
+@Composable
+fun defaultPageEditorLabels(): PageEditorLabels {
+    val context = LocalContext.current
+    val isEnglish = context.resources.configuration.locales[0]?.language.equals("en", ignoreCase = true)
+    return PageEditorLabels(
+        tabFilter = stringResource(R.string.editor_filter_section),
+        tabAdjust = if (isEnglish) "Adjust" else "Sesuaikan",
+        tabCrop = if (isEnglish) "Crop" else "Potong",
+        brightnessLabel = if (isEnglish) "Brightness" else "Kecerahan",
+        contrastLabel = if (isEnglish) "Contrast" else "Kontras",
+        resetAdjustments = stringResource(R.string.action_reset_features),
+        cropHint = if (isEnglish) "Drag corners to crop" else "Geser sudut untuk memotong",
+        resetCrop = if (isEnglish) "Reset crop" else "Reset potongan",
+        applyAdjustmentsToAll = stringResource(R.string.action_apply_filter_all),
+    )
+}
+
+private suspend fun loadEditorPageBitmap(
+    context: Context,
+    page: ScannedPage,
+    maxDimensionPx: Int,
+    filter: PageFilter,
+    adjustments: PageAdjustments,
+): ImageBitmap? = withContext(Dispatchers.IO) {
+    runCatching {
+        PageImageProcessor.decodeTransformedBitmap(
+            context = context,
+            uri = page.uri,
+            rotationDegrees = page.rotationDegrees,
+            filter = filter,
+            maxDimensionPx = maxDimensionPx,
+            preferRgb565 = false,
+            adjustments = adjustments,
+        )?.asImageBitmap()
+    }.getOrNull()
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -108,6 +191,10 @@ fun PageEditorBottomSheet(
     onExportJpeg: () -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
+    adjustments: PageAdjustments = PageAdjustments.DEFAULT,
+    onUpdateAdjustments: (PageAdjustments) -> Unit = {},
+    onApplyAdjustmentsToAll: (() -> Unit)? = null,
+    labels: PageEditorLabels = defaultPageEditorLabels(),
 ) {
     val context = LocalContext.current
     val lokaColors = LokaTheme.colors
@@ -116,53 +203,128 @@ fun PageEditorBottomSheet(
         String.format(Locale.US, "%02d", pageIndex + 1)
     }
 
-    var originalPreview by remember(page.id, page.uri, page.rotationDegrees) {
+    var activeTab by rememberSaveable(page.id) { mutableStateOf(PageEditorTab.FILTER) }
+    var draftAdjustments by remember(page.id, adjustments) {
+        mutableStateOf(adjustments.normalized())
+    }
+    var committedCropRect by remember(page.id, adjustments.cropRect) {
+        mutableStateOf(adjustments.cropRect.normalized())
+    }
+
+    var fullOriginalPreview by remember(page.id, page.uri, page.rotationDegrees) {
         mutableStateOf<ImageBitmap?>(null)
     }
-    val localFilterPreviews = remember(page.id, page.uri, page.rotationDegrees) {
+    val fullLocalFilterPreviews = remember(page.id, page.uri, page.rotationDegrees) {
+        mutableStateMapOf<PageFilter, ImageBitmap>()
+    }
+    var croppedOriginalPreview by remember(page.id, page.uri, page.rotationDegrees, committedCropRect) {
+        mutableStateOf<ImageBitmap?>(null)
+    }
+    val croppedLocalFilterPreviews = remember(page.id, page.uri, page.rotationDegrees, committedCropRect) {
         mutableStateMapOf<PageFilter, ImageBitmap>()
     }
     var showZoomPreview by rememberSaveable(page.id) { mutableStateOf(false) }
 
-    // Always decode the base ORIGINAL preview for instant GPU ColorMatrix filters & fallback
+    // Always decode the full rotated ORIGINAL preview for instant GPU filters and crop overlay
     LaunchedEffect(page.id, page.uri, page.rotationDegrees) {
-        val decoded = loadTransformedPageBitmap(
+        val decoded = loadEditorPageBitmap(
             context = context,
             page = page,
             maxDimensionPx = EDITOR_PREVIEW_MAX_DIMENSION_PX,
             filter = PageFilter.ORIGINAL,
+            adjustments = PageAdjustments.DEFAULT,
         )
         if (decoded != null) {
-            originalPreview = decoded
+            fullOriginalPreview = decoded
         }
     }
 
     val usesLocalProcessing = PageImageProcessor.requiresLocalProcessing(page.filter)
+    val hasCommittedCrop = !committedCropRect.isFullFrame
 
-    // Decode & cache locally processed filter previews per (page.id, uri, rotationDegrees)
-    LaunchedEffect(page.id, page.uri, page.rotationDegrees, page.filter) {
-        if (usesLocalProcessing && localFilterPreviews[page.filter] == null) {
-            val processed = loadTransformedPageBitmap(
+    // Decode cropped ORIGINAL preview when crop is active
+    LaunchedEffect(page.id, page.uri, page.rotationDegrees, committedCropRect) {
+        if (hasCommittedCrop) {
+            val decoded = loadEditorPageBitmap(
                 context = context,
                 page = page,
                 maxDimensionPx = EDITOR_PREVIEW_MAX_DIMENSION_PX,
-                filter = page.filter,
+                filter = PageFilter.ORIGINAL,
+                adjustments = PageAdjustments(cropRect = committedCropRect),
             )
-            if (processed != null) {
-                localFilterPreviews[page.filter] = processed
+            if (decoded != null) {
+                croppedOriginalPreview = decoded
             }
         }
     }
 
-    val previewColorFilter = remember(page.filter) {
-        PageImageProcessor.filterColorMatrixValues(page.filter)?.let {
+    // Decode & cache locally processed filter previews for full frame and active crop
+    LaunchedEffect(page.id, page.uri, page.rotationDegrees, page.filter, committedCropRect, activeTab) {
+        if (!usesLocalProcessing) return@LaunchedEffect
+        val needFullFrame = activeTab == PageEditorTab.CROP || !hasCommittedCrop
+        if (needFullFrame) {
+            if (fullLocalFilterPreviews[page.filter] == null) {
+                val processed = loadEditorPageBitmap(
+                    context = context,
+                    page = page,
+                    maxDimensionPx = EDITOR_PREVIEW_MAX_DIMENSION_PX,
+                    filter = page.filter,
+                    adjustments = PageAdjustments.DEFAULT,
+                )
+                if (processed != null) {
+                    fullLocalFilterPreviews[page.filter] = processed
+                }
+            }
+        } else {
+            if (croppedLocalFilterPreviews[page.filter] == null) {
+                val processed = loadEditorPageBitmap(
+                    context = context,
+                    page = page,
+                    maxDimensionPx = EDITOR_PREVIEW_MAX_DIMENSION_PX,
+                    filter = page.filter,
+                    adjustments = PageAdjustments(cropRect = committedCropRect),
+                )
+                if (processed != null) {
+                    croppedLocalFilterPreviews[page.filter] = processed
+                }
+            }
+        }
+    }
+
+    val combinedColorFilter = remember(page.filter, draftAdjustments.brightness, draftAdjustments.contrast) {
+        PageImageProcessor.combinedColorMatrixValues(page.filter, draftAdjustments)?.let {
+            ColorFilter.colorMatrix(ColorMatrix(it))
+        }
+    }
+    val adjustmentOnlyColorFilter = remember(draftAdjustments.brightness, draftAdjustments.contrast) {
+        PageImageProcessor.adjustmentColorMatrixValues(draftAdjustments)?.let {
             ColorFilter.colorMatrix(ColorMatrix(it))
         }
     }
 
-    val processedPreview = if (usesLocalProcessing) localFilterPreviews[page.filter] else null
-    val displayedBitmap = processedPreview ?: originalPreview
-    val activeColorFilter = if (processedPreview != null) null else previewColorFilter
+    val isCropTab = activeTab == PageEditorTab.CROP
+    val showingCropped = !isCropTab && hasCommittedCrop
+    val processedPreview = if (!usesLocalProcessing) {
+        null
+    } else if (showingCropped) {
+        croppedLocalFilterPreviews[page.filter]
+    } else {
+        fullLocalFilterPreviews[page.filter]
+    }
+    val basePreview = if (showingCropped) {
+        croppedOriginalPreview ?: fullOriginalPreview
+    } else {
+        fullOriginalPreview
+    }
+    val displayedBitmap = processedPreview ?: basePreview
+    val activeColorFilter = if (processedPreview != null) adjustmentOnlyColorFilter else combinedColorFilter
+
+    fun commitAdjustments(next: PageAdjustments) {
+        val normalized = next.normalized()
+        draftAdjustments = normalized
+        committedCropRect = normalized.cropRect
+        onUpdateAdjustments(normalized)
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -248,7 +410,7 @@ fun PageEditorBottomSheet(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // Live A4 preview card (tap to open zoomable fullscreen preview)
+                // Live A4 preview card (tap to zoom in Filter/Adjust; interactive corner crop in Crop mode)
                 val zoomLabel = stringResource(R.string.action_zoom_preview)
                 Box(
                     modifier = Modifier.fillMaxWidth(),
@@ -265,13 +427,19 @@ fun PageEditorBottomSheet(
                                 color = lokaColors.hairline,
                                 shape = RoundedCornerShape(12.dp),
                             )
-                            .clickable(
-                                enabled = displayedBitmap != null,
-                                onClickLabel = zoomLabel,
-                                role = Role.Button,
-                            ) {
-                                showZoomPreview = true
-                            },
+                            .then(
+                                if (!isCropTab) {
+                                    Modifier.clickable(
+                                        enabled = displayedBitmap != null,
+                                        onClickLabel = zoomLabel,
+                                        role = Role.Button,
+                                    ) {
+                                        showZoomPreview = true
+                                    }
+                                } else {
+                                    Modifier
+                                },
+                            ),
                         contentAlignment = Alignment.Center,
                     ) {
                         if (displayedBitmap != null) {
@@ -282,22 +450,38 @@ fun PageEditorBottomSheet(
                                 colorFilter = activeColorFilter,
                                 modifier = Modifier.fillMaxSize(),
                             )
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-                                border = BorderStroke(1.dp, lokaColors.hairline),
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .padding(8.dp)
-                                    .size(32.dp),
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.ZoomIn,
-                                        contentDescription = zoomLabel,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp),
-                                    )
+                            if (isCropTab) {
+                                ManualCropOverlay(
+                                    bitmapWidth = displayedBitmap.width,
+                                    bitmapHeight = displayedBitmap.height,
+                                    cropRect = draftAdjustments.cropRect,
+                                    enabled = !isBusy,
+                                    onCropChange = { updatedCrop ->
+                                        draftAdjustments = draftAdjustments.copy(cropRect = updatedCrop)
+                                    },
+                                    onCropFinished = {
+                                        commitAdjustments(draftAdjustments)
+                                    },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            } else {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                                    border = BorderStroke(1.dp, lokaColors.hairline),
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(8.dp)
+                                        .size(32.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.ZoomIn,
+                                            contentDescription = zoomLabel,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
                                 }
                             }
                         } else {
@@ -311,59 +495,125 @@ fun PageEditorBottomSheet(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
-                // Filter option strip (horizontally scrollable for 6 filters and 2.0x text scale)
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.editor_filter_section),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = lokaColors.muted,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (totalPages > 1) {
-                            TextButton(
-                                onClick = onApplyFilterToAll,
-                                enabled = !isBusy,
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                modifier = Modifier.heightIn(min = 36.dp),
+                // Segmented mode switcher: Filter | Adjust | Crop
+                EditorModeSegmentedBar(
+                    activeTab = activeTab,
+                    hasToneEdits = !draftAdjustments.hasDefaultTone,
+                    hasCropEdits = !draftAdjustments.cropRect.isFullFrame,
+                    labels = labels,
+                    enabled = !isBusy,
+                    onSelectTab = { nextTab ->
+                        if (activeTab == PageEditorTab.CROP && nextTab != PageEditorTab.CROP) {
+                            commitAdjustments(draftAdjustments)
+                        }
+                        activeTab = nextTab
+                    },
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                when (activeTab) {
+                    PageEditorTab.FILTER -> {
+                        // Filter option strip (horizontally scrollable for 6 filters and 2.0x text scale)
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Text(
-                                    text = stringResource(R.string.action_apply_filter_all),
+                                    text = labels.tabFilter,
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = if (isBusy) {
-                                        lokaColors.muted.copy(alpha = 0.45f)
-                                    } else {
-                                        MaterialTheme.colorScheme.primary
-                                    },
+                                    color = lokaColors.muted,
+                                    modifier = Modifier.weight(1f),
                                 )
+                                if (totalPages > 1) {
+                                    TextButton(
+                                        onClick = onApplyFilterToAll,
+                                        enabled = !isBusy,
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                        modifier = Modifier.heightIn(min = 36.dp),
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.action_apply_filter_all),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (isBusy) {
+                                                lokaColors.muted.copy(alpha = 0.45f)
+                                            } else {
+                                                MaterialTheme.colorScheme.primary
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                PageFilter.entries.forEach { filter ->
+                                    FilterOptionChip(
+                                        label = filterLabel(filter),
+                                        isSelected = page.filter == filter,
+                                        enabled = !isBusy,
+                                        onClick = { onSelectFilter(filter) },
+                                    )
+                                }
                             }
                         }
                     }
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        PageFilter.entries.forEach { filter ->
-                            FilterOptionChip(
-                                label = filterLabel(filter),
-                                isSelected = page.filter == filter,
-                                enabled = !isBusy,
-                                onClick = { onSelectFilter(filter) },
-                            )
-                        }
+                    PageEditorTab.ADJUST -> {
+                        ManualToneControls(
+                            adjustments = draftAdjustments,
+                            totalPages = totalPages,
+                            isBusy = isBusy,
+                            labels = labels,
+                            onBrightnessChange = { value ->
+                                draftAdjustments = draftAdjustments.copy(brightness = value)
+                            },
+                            onContrastChange = { value ->
+                                draftAdjustments = draftAdjustments.copy(contrast = value)
+                            },
+                            onCommit = {
+                                commitAdjustments(draftAdjustments)
+                            },
+                            onResetTone = {
+                                commitAdjustments(
+                                    draftAdjustments.copy(
+                                        brightness = 0f,
+                                        contrast = 1f,
+                                    ),
+                                )
+                            },
+                            onApplyAdjustmentsToAll = onApplyAdjustmentsToAll?.let { applyAll ->
+                                {
+                                    commitAdjustments(draftAdjustments)
+                                    applyAll()
+                                }
+                            },
+                        )
+                    }
+
+                    PageEditorTab.CROP -> {
+                        ManualCropControls(
+                            cropRect = draftAdjustments.cropRect,
+                            isBusy = isBusy,
+                            labels = labels,
+                            onResetCrop = {
+                                commitAdjustments(
+                                    draftAdjustments.copy(cropRect = PageCropRect.FULL),
+                                )
+                            },
+                        )
                     }
                 }
 
@@ -384,7 +634,7 @@ fun PageEditorBottomSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 EditorActionTile(
-                    icon = Icons.Outlined.RotateRight,
+                    icon = Icons.AutoMirrored.Outlined.RotateRight,
                     label = stringResource(R.string.action_rotate),
                     enabled = !isBusy,
                     isDestructive = false,
@@ -451,6 +701,7 @@ fun PageEditorBottomSheet(
         ZoomablePreviewDialog(
             page = page,
             pageNumber = pageNumber,
+            adjustments = draftAdjustments,
             initialBitmap = displayedBitmap,
             initialColorFilter = activeColorFilter,
             onDismiss = { showZoomPreview = false },
@@ -459,40 +710,582 @@ fun PageEditorBottomSheet(
 }
 
 @Composable
+private fun EditorModeSegmentedBar(
+    activeTab: PageEditorTab,
+    hasToneEdits: Boolean,
+    hasCropEdits: Boolean,
+    labels: PageEditorLabels,
+    enabled: Boolean,
+    onSelectTab: (PageEditorTab) -> Unit,
+) {
+    val lokaColors = LokaTheme.colors
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = lokaColors.raised,
+        border = BorderStroke(1.dp, lokaColors.hairline),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            EditorModeSegment(
+                label = labels.tabFilter,
+                isSelected = activeTab == PageEditorTab.FILTER,
+                showIndicator = false,
+                enabled = enabled,
+                onClick = { onSelectTab(PageEditorTab.FILTER) },
+                modifier = Modifier.weight(1f),
+            )
+            EditorModeSegment(
+                label = labels.tabAdjust,
+                isSelected = activeTab == PageEditorTab.ADJUST,
+                showIndicator = hasToneEdits,
+                enabled = enabled,
+                onClick = { onSelectTab(PageEditorTab.ADJUST) },
+                modifier = Modifier.weight(1f),
+            )
+            EditorModeSegment(
+                label = labels.tabCrop,
+                isSelected = activeTab == PageEditorTab.CROP,
+                showIndicator = hasCropEdits,
+                enabled = enabled,
+                onClick = { onSelectTab(PageEditorTab.CROP) },
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun EditorModeSegment(
+    label: String,
+    isSelected: Boolean,
+    showIndicator: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val lokaColors = LokaTheme.colors
+
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(9.dp),
+        color = if (isSelected) MaterialTheme.colorScheme.surface else Color.Transparent,
+        contentColor = if (isSelected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        border = if (isSelected) {
+            BorderStroke(1.dp, lokaColors.hairline)
+        } else {
+            null
+        },
+        modifier = modifier
+            .heightIn(min = 40.dp)
+            .semantics { selected = isSelected },
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (showIndicator) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ManualToneControls(
+    adjustments: PageAdjustments,
+    totalPages: Int,
+    isBusy: Boolean,
+    labels: PageEditorLabels,
+    onBrightnessChange: (Float) -> Unit,
+    onContrastChange: (Float) -> Unit,
+    onCommit: () -> Unit,
+    onResetTone: () -> Unit,
+    onApplyAdjustmentsToAll: (() -> Unit)?,
+) {
+    val lokaColors = LokaTheme.colors
+    val brightnessPercent = (adjustments.brightness * 100f).roundToInt()
+    val brightnessText = if (brightnessPercent > 0) "+$brightnessPercent%" else "$brightnessPercent%"
+    val contrastText = "${(adjustments.contrast * 100f).roundToInt()}%"
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            if (totalPages > 1 && onApplyAdjustmentsToAll != null) {
+                TextButton(
+                    onClick = onApplyAdjustmentsToAll,
+                    enabled = !isBusy,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier.heightIn(min = 36.dp),
+                ) {
+                    Text(
+                        text = labels.applyAdjustmentsToAll,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (isBusy) {
+                            lokaColors.muted.copy(alpha = 0.45f)
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                    )
+                }
+            } else {
+                Spacer(modifier = Modifier.size(1.dp))
+            }
+
+            TextButton(
+                onClick = onResetTone,
+                enabled = !isBusy && !adjustments.hasDefaultTone,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                modifier = Modifier.heightIn(min = 36.dp),
+            ) {
+                Text(
+                    text = labels.resetAdjustments,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (isBusy || adjustments.hasDefaultTone) {
+                        lokaColors.muted.copy(alpha = 0.45f)
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = labels.brightnessLabel,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = brightnessText,
+                style = LokaMonoTabularStyle,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+        Slider(
+            value = adjustments.brightness.coerceIn(
+                PageAdjustments.MIN_BRIGHTNESS,
+                PageAdjustments.MAX_BRIGHTNESS,
+            ),
+            onValueChange = onBrightnessChange,
+            onValueChangeFinished = onCommit,
+            valueRange = PageAdjustments.MIN_BRIGHTNESS..PageAdjustments.MAX_BRIGHTNESS,
+            enabled = !isBusy,
+            colors = SliderDefaults.colors(
+                thumbColor = MaterialTheme.colorScheme.primary,
+                activeTrackColor = MaterialTheme.colorScheme.primary,
+                inactiveTrackColor = lokaColors.hairline,
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = labels.contrastLabel,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = contrastText,
+                style = LokaMonoTabularStyle,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+        Slider(
+            value = adjustments.contrast.coerceIn(
+                PageAdjustments.MIN_CONTRAST,
+                PageAdjustments.MAX_CONTRAST,
+            ),
+            onValueChange = onContrastChange,
+            onValueChangeFinished = onCommit,
+            valueRange = PageAdjustments.MIN_CONTRAST..PageAdjustments.MAX_CONTRAST,
+            enabled = !isBusy,
+            colors = SliderDefaults.colors(
+                thumbColor = MaterialTheme.colorScheme.primary,
+                activeTrackColor = MaterialTheme.colorScheme.primary,
+                inactiveTrackColor = lokaColors.hairline,
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+private fun ManualCropControls(
+    cropRect: PageCropRect,
+    isBusy: Boolean,
+    labels: PageEditorLabels,
+    onResetCrop: () -> Unit,
+) {
+    val lokaColors = LokaTheme.colors
+    val widthPct = (cropRect.width * 100f).roundToInt()
+    val heightPct = (cropRect.height * 100f).roundToInt()
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = labels.cropHint,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (!cropRect.isFullFrame) {
+                Text(
+                    text = "$widthPct% x $heightPct%",
+                    style = LokaMonoTabularStyle,
+                    color = lokaColors.muted,
+                )
+            }
+        }
+
+        TextButton(
+            onClick = onResetCrop,
+            enabled = !isBusy && !cropRect.isFullFrame,
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+            modifier = Modifier.heightIn(min = 36.dp),
+        ) {
+            Text(
+                text = labels.resetCrop,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (isBusy || cropRect.isFullFrame) {
+                    lokaColors.muted.copy(alpha = 0.45f)
+                } else {
+                    MaterialTheme.colorScheme.primary
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ManualCropOverlay(
+    bitmapWidth: Int,
+    bitmapHeight: Int,
+    cropRect: PageCropRect,
+    enabled: Boolean,
+    onCropChange: (PageCropRect) -> Unit,
+    onCropFinished: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val density = LocalDensity.current
+    val hitRadiusPx = with(density) { 36.dp.toPx() }
+    val handleRadiusPx = with(density) { 7.dp.toPx() }
+    val activeHandleRadiusPx = with(density) { 9.dp.toPx() }
+    val bracketLenPx = with(density) { 16.dp.toPx() }
+    val borderStrokePx = with(density) { 1.5.dp.toPx() }
+    val bracketStrokePx = with(density) { 3.dp.toPx() }
+    val gridStrokePx = with(density) { 1.dp.toPx() }
+
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
+    var activeHandle by remember { mutableStateOf<CropDragHandle?>(null) }
+
+    val latestCrop by rememberUpdatedState(cropRect.normalized())
+    val latestEnabled by rememberUpdatedState(enabled)
+    val latestOnCropChange by rememberUpdatedState(onCropChange)
+    val latestOnCropFinished by rememberUpdatedState(onCropFinished)
+    val latestContainerSize by rememberUpdatedState(containerSize)
+
+    fun computeImageFrame(size: IntSize): FloatArray? {
+        if (size.width <= 0 || size.height <= 0 || bitmapWidth <= 0 || bitmapHeight <= 0) {
+            return null
+        }
+        val scale = minOf(
+            size.width.toFloat() / bitmapWidth.toFloat(),
+            size.height.toFloat() / bitmapHeight.toFloat(),
+        )
+        val drawnW = bitmapWidth * scale
+        val drawnH = bitmapHeight * scale
+        val drawnLeft = (size.width - drawnW) / 2f
+        val drawnTop = (size.height - drawnH) / 2f
+        return floatArrayOf(drawnLeft, drawnTop, drawnW, drawnH)
+    }
+
+    Box(
+        modifier = modifier
+            .onSizeChanged { containerSize = it }
+            .pointerInput(bitmapWidth, bitmapHeight) {
+                detectDragGestures(
+                    onDragStart = { startOffset ->
+                        if (!latestEnabled) return@detectDragGestures
+                        val frame = computeImageFrame(latestContainerSize) ?: return@detectDragGestures
+                        val imgL = frame[0]
+                        val imgT = frame[1]
+                        val imgW = frame[2]
+                        val imgH = frame[3]
+                        val rect = latestCrop
+
+                        val cropL = imgL + rect.left * imgW
+                        val cropT = imgT + rect.top * imgH
+                        val cropR = imgL + rect.right * imgW
+                        val cropB = imgT + rect.bottom * imgH
+
+                        val corners = listOf(
+                            CropDragHandle.TOP_LEFT to Offset(cropL, cropT),
+                            CropDragHandle.TOP_RIGHT to Offset(cropR, cropT),
+                            CropDragHandle.BOTTOM_LEFT to Offset(cropL, cropB),
+                            CropDragHandle.BOTTOM_RIGHT to Offset(cropR, cropB),
+                        )
+                        val nearestCorner = corners
+                            .map { (handle, pt) ->
+                                handle to hypot(
+                                    (startOffset.x - pt.x).toDouble(),
+                                    (startOffset.y - pt.y).toDouble(),
+                                ).toFloat()
+                            }
+                            .minByOrNull { it.second }
+
+                        activeHandle = when {
+                            nearestCorner != null && nearestCorner.second <= hitRadiusPx -> nearestCorner.first
+                            startOffset.x in cropL..cropR && startOffset.y in cropT..cropB -> CropDragHandle.MOVE
+                            else -> null
+                        }
+                    },
+                    onDrag = { change, dragAmount ->
+                        val handle = activeHandle ?: return@detectDragGestures
+                        if (!latestEnabled) return@detectDragGestures
+                        val frame = computeImageFrame(latestContainerSize) ?: return@detectDragGestures
+                        val imgW = frame[2].coerceAtLeast(1f)
+                        val imgH = frame[3].coerceAtLeast(1f)
+                        change.consume()
+
+                        val dx = dragAmount.x / imgW
+                        val dy = dragAmount.y / imgH
+                        val minSize = PageCropRect.MIN_CROP_SIZE
+                        val r = latestCrop
+
+                        val updated = when (handle) {
+                            CropDragHandle.TOP_LEFT -> r.copy(
+                                left = (r.left + dx).coerceIn(0f, r.right - minSize),
+                                top = (r.top + dy).coerceIn(0f, r.bottom - minSize),
+                            )
+                            CropDragHandle.TOP_RIGHT -> r.copy(
+                                right = (r.right + dx).coerceIn(r.left + minSize, 1f),
+                                top = (r.top + dy).coerceIn(0f, r.bottom - minSize),
+                            )
+                            CropDragHandle.BOTTOM_LEFT -> r.copy(
+                                left = (r.left + dx).coerceIn(0f, r.right - minSize),
+                                bottom = (r.bottom + dy).coerceIn(r.top + minSize, 1f),
+                            )
+                            CropDragHandle.BOTTOM_RIGHT -> r.copy(
+                                right = (r.right + dx).coerceIn(r.left + minSize, 1f),
+                                bottom = (r.bottom + dy).coerceIn(r.top + minSize, 1f),
+                            )
+                            CropDragHandle.MOVE -> {
+                                val clampedDx = dx.coerceIn(-r.left, 1f - r.right)
+                                val clampedDy = dy.coerceIn(-r.top, 1f - r.bottom)
+                                PageCropRect(
+                                    left = r.left + clampedDx,
+                                    top = r.top + clampedDy,
+                                    right = r.right + clampedDx,
+                                    bottom = r.bottom + clampedDy,
+                                )
+                            }
+                        }
+                        latestOnCropChange(updated)
+                    },
+                    onDragEnd = {
+                        if (activeHandle != null) {
+                            activeHandle = null
+                            latestOnCropFinished()
+                        }
+                    },
+                    onDragCancel = {
+                        if (activeHandle != null) {
+                            activeHandle = null
+                            latestOnCropFinished()
+                        }
+                    },
+                )
+            },
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val frame = computeImageFrame(
+                IntSize(size.width.roundToInt(), size.height.roundToInt()),
+            ) ?: return@Canvas
+            val imgL = frame[0]
+            val imgT = frame[1]
+            val imgW = frame[2]
+            val imgH = frame[3]
+            val rect = cropRect.normalized()
+
+            val cropL = imgL + rect.left * imgW
+            val cropT = imgT + rect.top * imgH
+            val cropR = imgL + rect.right * imgW
+            val cropB = imgT + rect.bottom * imgH
+            val cropW = (cropR - cropL).coerceAtLeast(1f)
+            val cropH = (cropB - cropT).coerceAtLeast(1f)
+
+            val scrimColor = Color.Black.copy(alpha = 0.52f)
+            // Top dim band
+            if (cropT > imgT) {
+                drawRect(
+                    color = scrimColor,
+                    topLeft = Offset(imgL, imgT),
+                    size = Size(imgW, cropT - imgT),
+                )
+            }
+            // Bottom dim band
+            if (cropB < imgT + imgH) {
+                drawRect(
+                    color = scrimColor,
+                    topLeft = Offset(imgL, cropB),
+                    size = Size(imgW, (imgT + imgH) - cropB),
+                )
+            }
+            // Left dim band
+            if (cropL > imgL) {
+                drawRect(
+                    color = scrimColor,
+                    topLeft = Offset(imgL, cropT),
+                    size = Size(cropL - imgL, cropH),
+                )
+            }
+            // Right dim band
+            if (cropR < imgL + imgW) {
+                drawRect(
+                    color = scrimColor,
+                    topLeft = Offset(cropR, cropT),
+                    size = Size((imgL + imgW) - cropR, cropH),
+                )
+            }
+
+            // Rule-of-thirds guides
+            val gridColor = Color.White.copy(alpha = 0.35f)
+            for (step in 1..2) {
+                val gx = cropL + cropW * (step / 3f)
+                val gy = cropT + cropH * (step / 3f)
+                drawLine(gridColor, Offset(gx, cropT), Offset(gx, cropB), strokeWidth = gridStrokePx)
+                drawLine(gridColor, Offset(cropL, gy), Offset(cropR, gy), strokeWidth = gridStrokePx)
+            }
+
+            // Outer crop border
+            drawRect(
+                color = Color.White,
+                topLeft = Offset(cropL, cropT),
+                size = Size(cropW, cropH),
+                style = Stroke(width = borderStrokePx),
+            )
+
+            // Corner L-brackets
+            val bLen = minOf(bracketLenPx, cropW * 0.35f, cropH * 0.35f)
+            // Top-left
+            drawLine(primaryColor, Offset(cropL, cropT), Offset(cropL + bLen, cropT), bracketStrokePx, StrokeCap.Round)
+            drawLine(primaryColor, Offset(cropL, cropT), Offset(cropL, cropT + bLen), bracketStrokePx, StrokeCap.Round)
+            // Top-right
+            drawLine(primaryColor, Offset(cropR, cropT), Offset(cropR - bLen, cropT), bracketStrokePx, StrokeCap.Round)
+            drawLine(primaryColor, Offset(cropR, cropT), Offset(cropR, cropT + bLen), bracketStrokePx, StrokeCap.Round)
+            // Bottom-left
+            drawLine(primaryColor, Offset(cropL, cropB), Offset(cropL + bLen, cropB), bracketStrokePx, StrokeCap.Round)
+            drawLine(primaryColor, Offset(cropL, cropB), Offset(cropL, cropB - bLen), bracketStrokePx, StrokeCap.Round)
+            // Bottom-right
+            drawLine(primaryColor, Offset(cropR, cropB), Offset(cropR - bLen, cropB), bracketStrokePx, StrokeCap.Round)
+            drawLine(primaryColor, Offset(cropR, cropB), Offset(cropR, cropB - bLen), bracketStrokePx, StrokeCap.Round)
+
+            // Corner grip dots
+            val cornerCenters = listOf(
+                CropDragHandle.TOP_LEFT to Offset(cropL, cropT),
+                CropDragHandle.TOP_RIGHT to Offset(cropR, cropT),
+                CropDragHandle.BOTTOM_LEFT to Offset(cropL, cropB),
+                CropDragHandle.BOTTOM_RIGHT to Offset(cropR, cropB),
+            )
+            for ((handle, center) in cornerCenters) {
+                val r = if (activeHandle == handle) activeHandleRadiusPx else handleRadiusPx
+                drawCircle(color = Color.White, radius = r, center = center)
+                drawCircle(
+                    color = primaryColor,
+                    radius = r,
+                    center = center,
+                    style = Stroke(width = borderStrokePx * 1.4f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun ZoomablePreviewDialog(
     page: ScannedPage,
     pageNumber: String,
+    adjustments: PageAdjustments,
     initialBitmap: ImageBitmap,
     initialColorFilter: ColorFilter?,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    var highResBitmap by remember(page.id, page.uri, page.rotationDegrees, page.filter) {
+    val cropRect = adjustments.cropRect.normalized()
+    var highResBitmap by remember(page.id, page.uri, page.rotationDegrees, page.filter, cropRect) {
         mutableStateOf<ImageBitmap?>(null)
     }
 
     val usesLocalProcessing = PageImageProcessor.requiresLocalProcessing(page.filter)
 
-    LaunchedEffect(page.id, page.uri, page.rotationDegrees, page.filter) {
-        val decoded = loadTransformedPageBitmap(
+    LaunchedEffect(page.id, page.uri, page.rotationDegrees, page.filter, cropRect) {
+        val decoded = loadEditorPageBitmap(
             context = context,
             page = page,
             maxDimensionPx = ZOOM_PREVIEW_MAX_DIMENSION_PX,
             filter = if (usesLocalProcessing) page.filter else PageFilter.ORIGINAL,
+            adjustments = PageAdjustments(cropRect = cropRect),
         )
         if (decoded != null) {
             highResBitmap = decoded
         }
     }
 
-    val highResColorFilter = remember(page.filter, usesLocalProcessing) {
-        if (usesLocalProcessing) {
-            null
+    val highResColorFilter = remember(page.filter, usesLocalProcessing, adjustments.brightness, adjustments.contrast) {
+        val values = if (usesLocalProcessing) {
+            PageImageProcessor.adjustmentColorMatrixValues(adjustments)
         } else {
-            PageImageProcessor.filterColorMatrixValues(page.filter)?.let {
-                ColorFilter.colorMatrix(ColorMatrix(it))
-            }
+            PageImageProcessor.combinedColorMatrixValues(page.filter, adjustments)
         }
+        values?.let { ColorFilter.colorMatrix(ColorMatrix(it)) }
     }
 
     val renderedBitmap = highResBitmap ?: initialBitmap

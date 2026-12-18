@@ -1061,17 +1061,23 @@ class ScanViewModelTest {
 
     @Test
     fun homeFeatures_encodeDecodeAddRemoveAndMove() {
-        assertEquals(12, HomeFeature.entries.size)
+        assertEquals(15, HomeFeature.entries.size)
         assertEquals(MAX_HOME_FEATURES, DEFAULT_HOME_FEATURES.size)
         assertEquals(8, DEFAULT_HOME_FEATURES.size)
         assertFalse(HomeFeature.PROTECT_PDF in DEFAULT_HOME_FEATURES)
         assertFalse(HomeFeature.SIGN_PDF in DEFAULT_HOME_FEATURES)
         assertFalse(HomeFeature.UNLOCK_PDF in DEFAULT_HOME_FEATURES)
         assertFalse(HomeFeature.SPLIT_PDF in DEFAULT_HOME_FEATURES)
+        assertFalse(HomeFeature.REDACT_PDF in DEFAULT_HOME_FEATURES)
+        assertFalse(HomeFeature.SANITIZE_PDF in DEFAULT_HOME_FEATURES)
+        assertFalse(HomeFeature.PAGE_NUMBERS_PDF in DEFAULT_HOME_FEATURES)
         assertEquals(HomeFeature.PROTECT_PDF, HomeFeature.fromKey("protect_pdf"))
         assertEquals(HomeFeature.SIGN_PDF, HomeFeature.fromKey(" SIGN_PDF "))
         assertEquals(HomeFeature.UNLOCK_PDF, HomeFeature.fromKey("unlock_pdf"))
         assertEquals(HomeFeature.SPLIT_PDF, HomeFeature.fromKey("split_pdf"))
+        assertEquals(HomeFeature.REDACT_PDF, HomeFeature.fromKey("redact_pdf"))
+        assertEquals(HomeFeature.SANITIZE_PDF, HomeFeature.fromKey("sanitize_pdf"))
+        assertEquals(HomeFeature.PAGE_NUMBERS_PDF, HomeFeature.fromKey("page_numbers_pdf"))
 
         assertEquals(DEFAULT_HOME_FEATURES, decodeHomeFeatures(null))
         assertEquals(DEFAULT_HOME_FEATURES, decodeHomeFeatures("   "))
@@ -1145,6 +1151,9 @@ class ScanViewModelTest {
                 HomeFeature.UNLOCK_PDF,
                 HomeFeature.PROTECT_PDF,
                 HomeFeature.SIGN_PDF,
+                HomeFeature.REDACT_PDF,
+                HomeFeature.SANITIZE_PDF,
+                HomeFeature.PAGE_NUMBERS_PDF,
             ),
             resolvedAvailable,
         )
@@ -1427,5 +1436,52 @@ class ScanViewModelTest {
                 searchablePdf = true,
             ),
         )
+        assertFalse(
+            shouldCopySourcePdf(
+                hasPages = true,
+                hasSourcePdf = true,
+                quality = PdfQuality.STANDARD,
+                hasEdits = false,
+                layoutMode = PdfLayoutMode.STANDARD,
+                watermarkText = "",
+                hasPageNumbers = true,
+            ),
+        )
+        assertFalse(
+            shouldCopySourcePdf(
+                hasPages = true,
+                hasSourcePdf = true,
+                quality = PdfQuality.STANDARD,
+                hasEdits = false,
+                layoutMode = PdfLayoutMode.STANDARD,
+                watermarkText = "",
+                hasManualAdjustments = true,
+            ),
+        )
+    }
+
+    @Test
+    fun serializeAndDeserializePageAdjustments_roundTripsNonDefaultAndSkipsInvalid() {
+        val original = mapOf(
+            1L to PageAdjustments.DEFAULT,
+            2L to PageAdjustments(
+                brightness = 0.25f,
+                contrast = 1.35f,
+                cropRect = PageCropRect(0.1f, 0.15f, 0.9f, 0.85f),
+            ),
+        )
+        val encoded = serializePageAdjustments(original)
+        assertEquals(1, encoded.size)
+
+        val decoded = deserializePageAdjustments(encoded + listOf("malformed", "x|0|1|0|0|1|1"))
+        assertEquals(1, decoded.size)
+        val restored = decoded[2L]
+        assertNotNull(restored)
+        assertEquals(0.25f, restored!!.brightness, 1e-4f)
+        assertEquals(1.35f, restored.contrast, 1e-4f)
+        assertEquals(0.1f, restored.cropRect.left, 1e-4f)
+        assertEquals(0.15f, restored.cropRect.top, 1e-4f)
+        assertEquals(0.9f, restored.cropRect.right, 1e-4f)
+        assertEquals(0.85f, restored.cropRect.bottom, 1e-4f)
     }
 }

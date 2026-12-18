@@ -41,17 +41,18 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.MergeType
+import androidx.compose.material.icons.automirrored.outlined.RotateRight
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
-import androidx.compose.material.icons.outlined.MergeType
 import androidx.compose.material.icons.outlined.PictureAsPdf
-import androidx.compose.material.icons.outlined.RotateRight
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -155,7 +156,7 @@ fun MergePdfScreen(
         },
         bottomBar = {
             PdfToolBottomActionBar(
-                icon = Icons.Outlined.MergeType,
+                icon = Icons.AutoMirrored.Outlined.MergeType,
                 label = stringResource(R.string.merge_action_save),
                 enabled = items.size >= 2 && !isBusy,
                 onClick = onMergeAndSave,
@@ -743,7 +744,7 @@ private fun ExistingPdfPageCard(
                     modifier = Modifier.size(width = 44.dp, height = 48.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.RotateRight,
+                        imageVector = Icons.AutoMirrored.Outlined.RotateRight,
                         contentDescription = stringResource(R.string.action_rotate),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp),
@@ -916,6 +917,11 @@ fun SignPdfScreen(
     onChangePage: (Int) -> Unit,
     onUpdatePlacement: (Float, Float) -> Unit,
     onUpdateWidth: (Float) -> Unit,
+    onToggleIncludeSignature: (Boolean) -> Unit,
+    onAddTextStamp: (UiTextStamp) -> Unit,
+    onUpdateTextStamp: (UiTextStamp) -> Unit,
+    onMoveTextStamp: (String, Float, Float) -> Unit,
+    onRemoveTextStamp: (String) -> Unit,
     onRedrawSignature: () -> Unit,
     onSavePdf: () -> Unit,
     onBack: () -> Unit,
@@ -934,6 +940,45 @@ fun SignPdfScreen(
             }.getOrNull()
         }
     }
+
+    var textIsBlueInk by remember { mutableStateOf(false) }
+    var textFontSize by remember { mutableStateOf(FillSignFontSize.MEDIUM) }
+    var selectedStampId by remember(session.sourceUri, session.currentPageIndex) {
+        mutableStateOf<String?>(null)
+    }
+    var showAddTextDialog by remember { mutableStateOf(false) }
+    var editingStamp by remember { mutableStateOf<UiTextStamp?>(null) }
+
+    val fillSignStrings = FillSignStrings(
+        addTextButton = stringResource(R.string.fill_sign_add_text),
+        todayDateChip = stringResource(R.string.fill_sign_chip_date),
+        checkmarkChip = stringResource(R.string.fill_sign_chip_check),
+        dialogTitleAdd = stringResource(R.string.fill_sign_dialog_add_title),
+        dialogTitleEdit = stringResource(R.string.fill_sign_dialog_edit_title),
+        textFieldLabel = stringResource(R.string.fill_sign_text_label),
+        textFieldPlaceholder = stringResource(R.string.fill_sign_text_placeholder),
+        quickPresetsLabel = stringResource(R.string.fill_sign_quick_presets),
+        inkColorLabel = stringResource(R.string.signature_ink_label),
+        inkBlack = stringResource(R.string.signature_ink_black),
+        inkBlue = stringResource(R.string.signature_ink_blue),
+        fontSizeLabel = stringResource(R.string.fill_sign_font_size_label),
+        fontSizeSmall = stringResource(R.string.fill_sign_font_size_small),
+        fontSizeMedium = stringResource(R.string.fill_sign_font_size_medium),
+        fontSizeLarge = stringResource(R.string.fill_sign_font_size_large),
+        confirmAdd = stringResource(R.string.fill_sign_action_add),
+        confirmUpdate = stringResource(R.string.fill_sign_action_update),
+        cancel = stringResource(R.string.action_cancel),
+        removeStamp = stringResource(R.string.fill_sign_action_remove),
+        presetStamps = listOf(
+            formatTodayFillSignDate(),
+            "✓",
+            stringResource(R.string.fill_sign_preset_paid),
+            stringResource(R.string.fill_sign_preset_copy),
+        ),
+    )
+
+    val hasActiveSignature = session.includeSignature && signatureBitmap != null
+    val canSave = !isBusy && (hasActiveSignature || session.textStamps.isNotEmpty())
 
     val pageCacheKey = "sign:${session.sourceUri}:${session.currentPageIndex}"
     val immediateCachedPage = thumbnailCache.get(pageCacheKey)
@@ -1004,7 +1049,7 @@ fun SignPdfScreen(
             PdfToolBottomActionBar(
                 icon = Icons.Outlined.Download,
                 label = stringResource(R.string.sign_action_save_pdf),
-                enabled = signatureBitmap != null && !isBusy,
+                enabled = canSave,
                 onClick = onSavePdf,
             )
         },
@@ -1101,7 +1146,7 @@ fun SignPdfScreen(
                         }
 
                         val activeSig = signatureBitmap
-                        if (activeSig != null && activeSig.width > 0 && activeSig.height > 0) {
+                        if (session.includeSignature && activeSig != null && activeSig.width > 0 && activeSig.height > 0) {
                             val sigAspect = activeSig.width.toFloat() / activeSig.height.toFloat()
                             val rawSigWidthPx = (pageWidthPx * session.widthFraction)
                                 .coerceIn(1f, pageWidthPx)
@@ -1181,6 +1226,24 @@ fun SignPdfScreen(
                                 }
                             }
                         }
+
+                        FillSignTextOverlay(
+                            stamps = session.textStamps,
+                            currentPageIndex = session.currentPageIndex,
+                            pageWidthPx = pageWidthPx,
+                            pageHeightPx = pageHeightPx,
+                            isBusy = isBusy,
+                            selectedStampId = selectedStampId,
+                            onSelectStamp = { selectedStampId = it },
+                            onMoveStamp = onMoveTextStamp,
+                            onRemoveStamp = { id ->
+                                if (selectedStampId == id) selectedStampId = null
+                                onRemoveTextStamp(id)
+                            },
+                            onEditStamp = { stamp -> editingStamp = stamp },
+                            modifier = Modifier.fillMaxSize(),
+                            strings = fillSignStrings,
+                        )
                     }
                 }
 
@@ -1242,32 +1305,169 @@ fun SignPdfScreen(
                             }
                         }
 
+                        FillSignQuickInsertBar(
+                            enabled = !isBusy,
+                            isBlueInk = textIsBlueInk,
+                            fontSize = textFontSize,
+                            onOpenCustomTextDialog = { showAddTextDialog = true },
+                            onQuickInsertText = { text ->
+                                val existingOnPage = session.textStamps.count {
+                                    it.pageIndex == session.currentPageIndex
+                                }
+                                val stamp = createUiTextStamp(
+                                    pageIndex = session.currentPageIndex,
+                                    text = text,
+                                    fontSizeSp = textFontSize.sizeSp,
+                                    isBlueInk = textIsBlueInk,
+                                    existingOnPageCount = existingOnPage,
+                                )
+                                onAddTextStamp(stamp)
+                                selectedStampId = stamp.id
+                            },
+                            onToggleInkColor = { textIsBlueInk = !textIsBlueInk },
+                            onCycleFontSize = { textFontSize = textFontSize.next() },
+                            strings = fillSignStrings,
+                        )
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text(
-                                text = stringResource(R.string.sign_size_label),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = lokaColors.muted,
-                            )
-                            Slider(
-                                value = session.widthFraction,
-                                onValueChange = onUpdateWidth,
-                                valueRange = 0.14f..0.48f,
-                                enabled = !isBusy && signatureBitmap != null,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = MaterialTheme.colorScheme.primary,
-                                    activeTrackColor = MaterialTheme.colorScheme.primary,
-                                    inactiveTrackColor = lokaColors.hairline,
+                            val sigActive = session.includeSignature && signatureBitmap != null
+                            Surface(
+                                onClick = {
+                                    if (signatureBitmap == null) {
+                                        onRedrawSignature()
+                                    } else {
+                                        onToggleIncludeSignature(!session.includeSignature)
+                                    }
+                                },
+                                enabled = !isBusy,
+                                shape = MaterialTheme.shapes.small,
+                                color = if (sigActive) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    lokaColors.raised
+                                },
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = if (sigActive) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                    } else {
+                                        lokaColors.hairline
+                                    },
                                 ),
-                                modifier = Modifier.weight(1f),
-                            )
+                                modifier = Modifier.heightIn(min = 36.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Draw,
+                                        contentDescription = null,
+                                        tint = if (sigActive) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = if (signatureBitmap == null) {
+                                            stringResource(R.string.fill_sign_draw_signature)
+                                        } else {
+                                            stringResource(R.string.fill_sign_toggle_signature)
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (sigActive) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+
+                            if (sigActive) {
+                                Text(
+                                    text = stringResource(R.string.sign_size_label),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = lokaColors.muted,
+                                )
+                                Slider(
+                                    value = session.widthFraction,
+                                    onValueChange = onUpdateWidth,
+                                    valueRange = 0.14f..0.48f,
+                                    enabled = !isBusy,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = MaterialTheme.colorScheme.primary,
+                                        activeTrackColor = MaterialTheme.colorScheme.primary,
+                                        inactiveTrackColor = lokaColors.hairline,
+                                    ),
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showAddTextDialog) {
+        FillSignTextStampDialog(
+            initialText = "",
+            initialIsBlueInk = textIsBlueInk,
+            initialFontSize = textFontSize,
+            isEditing = false,
+            onDismiss = { showAddTextDialog = false },
+            onConfirm = { text, sizeSp, isBlue ->
+                showAddTextDialog = false
+                textIsBlueInk = isBlue
+                textFontSize = FillSignFontSize.fromSp(sizeSp)
+                val existingOnPage = session.textStamps.count {
+                    it.pageIndex == session.currentPageIndex
+                }
+                val stamp = createUiTextStamp(
+                    pageIndex = session.currentPageIndex,
+                    text = text,
+                    fontSizeSp = sizeSp,
+                    isBlueInk = isBlue,
+                    existingOnPageCount = existingOnPage,
+                )
+                onAddTextStamp(stamp)
+                selectedStampId = stamp.id
+            },
+            strings = fillSignStrings,
+        )
+    }
+
+    val currentEditing = editingStamp
+    if (currentEditing != null) {
+        FillSignTextStampDialog(
+            initialText = currentEditing.text,
+            initialIsBlueInk = currentEditing.isBlueInk,
+            initialFontSize = FillSignFontSize.fromSp(currentEditing.fontSizeSp),
+            isEditing = true,
+            onDismiss = { editingStamp = null },
+            onConfirm = { text, sizeSp, isBlue ->
+                editingStamp = null
+                textIsBlueInk = isBlue
+                textFontSize = FillSignFontSize.fromSp(sizeSp)
+                onUpdateTextStamp(
+                    currentEditing.copy(
+                        text = text,
+                        fontSizeSp = sizeSp,
+                        isBlueInk = isBlue,
+                    ),
+                )
+            },
+            strings = fillSignStrings,
+        )
     }
 }
